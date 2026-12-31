@@ -32,7 +32,7 @@ class RemindersScreen(a: MainActivity) : Screen(a) {
     private var showDone = false
 
     data class Rem(val id: String, val title: String, val desc: String, val at: Long, val estimated: Boolean,
-                   val icon: Int, val color: Int, val threadId: Long, val tag: Tag? = null)
+                   val icon: Int, val color: Int, val threadId: Long, val tag: Tag? = null, val smsId: Long = 0)
 
     override fun build(): View {
         val (root, b) = a.page(a.header("Reminders", false))
@@ -56,15 +56,16 @@ class RemindersScreen(a: MainActivity) : Screen(a) {
             }
             for (r in bills.values) if (r.due!! >= now - 30 * DAY) out.add(Rem("bill:${r.who}:${r.account ?: ""}:${Dates.startOfDay(r.due)}",
                 (r.account ?: "Bill") + " \u2022 " + `in`.acmpro.smsmaster.core.Sender.displayName(r.who),
-                Rupees.show(r.amount) + " \u2022 Payment due", r.due, false, R.drawable.ic_bolt, Look.color(Topic.Kind.BILL), r.threadId, Tag.BILL))
+                Rupees.show(r.amount) + " \u2022 Payment due", r.due, false, R.drawable.ic_bolt, Look.color(Topic.Kind.BILL), r.threadId, Tag.BILL, r.smsId))
             // Credit card statements
             for (c in MoneyView.cards(money)) {
                 val due = c.due ?: continue
                 if (due < now - 30 * DAY) continue
-                val thread = money.firstOrNull { it.kind == MoneyEvent.Kind.CARD_DUE && it.date == c.statementAt }?.threadId ?: 0
+                val src = money.firstOrNull { it.kind == MoneyEvent.Kind.CARD_DUE && it.date == c.statementAt }
+                val thread = src?.threadId ?: 0
                 val left = if (c.settled) "Payment received" else Rupees.show(c.left) + " \u2022 Card payment due"
                 out.add(Rem("card:${c.who}:${c.account ?: ""}:${Dates.startOfDay(due)}", "Credit card" + (c.account?.let { " XX$it" } ?: "") + " \u2022 " + `in`.acmpro.smsmaster.core.Sender.displayName(c.who),
-                    left, due, false, R.drawable.ic_card, Look.color(Topic.Kind.CARD), thread, Tag.BILL))
+                    left, due, false, R.drawable.ic_card, Look.color(Topic.Kind.CARD), thread, Tag.BILL, src?.smsId ?: 0))
             }
             // Trips, bookings and parcels with a date: one per reference, latest status wins.
             val groups = LinkedHashMap<String, Db.PlanRow>()
@@ -141,9 +142,12 @@ class RemindersScreen(a: MainActivity) : Screen(a) {
         val acts = ui.row(8).apply { setPadding(0, ui.dp(10), 0, 0) }
         acts.addView(ui.softButton(if (isDone) "Undo" else "Complete") { setState(r, if (isDone) null else "done") })
         if (!isDone) acts.addView(ui.softButton("Dismiss") { setState(r, "dismissed"); a.toast("Reminder dismissed") })
-        if (r.threadId > 0) acts.addView(ui.text("View source message", 13, 700, p.accent).apply {
+        if (r.threadId > 0 || r.smsId > 0) acts.addView(ui.text("View source", 13, 700, p.accent).apply {
             setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(10)); background = ui.ripple(null, 12); isClickable = true
-            setOnClickListener { a.push(ThreadScreen(a, r.threadId)) }
+            setOnClickListener {
+                if (r.threadId > 0) a.push(ThreadScreen(a, r.threadId))
+                else Bg.run { val t = `in`.acmpro.smsmaster.data.SmsStore(a).smsById(r.smsId)?.threadId ?: 0; Bg.ui { if (t > 0) a.push(ThreadScreen(a, t)) else a.toast("The source message is no longer on this phone") } }
+            }
         })
         c.addView(acts)
         return c

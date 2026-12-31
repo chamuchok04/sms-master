@@ -179,7 +179,7 @@ class ThreadScreen(a: MainActivity, val threadId: Long, private val draft: Strin
     private fun render() {
         title.text = name
         val simLabel = Sims.label(a, subId, sims)
-        sub.text = listOfNotNull(if (addresses.size == 1 && name != address && !Sender.isBusiness(address)) address else null, Look.bucketLabel(bucket)).joinToString(" · ")
+        sub.text = listOfNotNull(if (addresses.size == 1 && name != address && !Sender.isBusiness(address)) address else null, "${msgs.size} ${if (msgs.size == 1) "message" else "messages"}", Look.bucketLabel(bucket)).joinToString(" · ")
         (pinBtn.getChildAt(0) as ImageView).setColorFilter(if (pinned) p.accent else p.muted)
         pinBtn.contentDescription = if (pinned) "Unstar" else "Star"
         val replies = canReplyTo(address, addresses.size > 1) && a.isDefaultSms()

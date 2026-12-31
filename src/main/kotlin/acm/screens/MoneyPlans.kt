@@ -57,7 +57,7 @@ class MoneyScreen(a: MainActivity) : Screen(a) {
     private val eye = EyeToggle(a, "amounts") { if (loaded) render() }
 
     override fun build(): View {
-        val (root, b) = a.page(a.header("Money", false, eye.button))
+        val (root, b) = a.page(a.header("Finance", false, eye.button))
         body = b
         return root
     }

@@ -1,7 +1,7 @@
 plugins { kotlin("jvm") version "1.9.25" }
 repositories { mavenCentral() }
 dependencies {
-    testImplementation(files("/home/user/work/app-src/build/libs/sms-manager.jar"))
+    testImplementation(files("../build/libs/sms-master.jar"))
     testImplementation(files("/opt/dl/androidall/android-api.jar"))
     testImplementation("org.jetbrains.kotlin:kotlin-stdlib:1.9.25")
     testImplementation("junit:junit:4.13.2")
@@ -17,7 +17,5 @@ tasks.test {
     systemProperty("robolectric.usePreinstrumentedJars", "false")
     systemProperty("robolectric.enabledSdks", "36")
     jvmArgs("-Xmx3g")
-    systemProperty("render.dir", "/tmp/render")
-    filter { if (project.hasProperty("renderOnly")) includeTestsMatching("RenderTest") }
+    systemProperty("render.dir", System.getProperty("render.dir") ?: "/tmp/render")
 }
-tasks.register<Copy>("deps") { from(configurations.testRuntimeClasspath); into("build/deps") }

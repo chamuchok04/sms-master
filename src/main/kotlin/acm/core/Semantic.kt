@@ -43,7 +43,9 @@ object Semantic {
         }?.second
         val code = CodeDetector.detect(body)
         val moneyWords = has(t, "debited", "credited", "spent", "refund", "reversed", "sent rs", "sent inr", "sent ₹")
-        if (code != null && !moneyWords) return Result(Tag.OTP, null)
+        // A delivery or handover code isn't a login OTP: leave it untagged (spec: delivery PIN is a later Smart Peek).
+        val delivery = has(t, "delivery code", "out for delivery", "handover", "delivery pin", "share this code with the delivery", "delivered")
+        if (code != null && !moneyWords && !delivery) return Result(Tag.OTP, null)
         // A reversal that has happened ("reversed to your A/c") comes before failed, whose text often says "will be reversed".
         if (amount != null && has(t, "reversed to", "reversed in", "reversed for", "has been reversed", "is reversed", "reversal of", "reversal for", "amount reversed") &&
             !has(t, "will be reversed", "would be reversed")) return Result(Tag.REVERSAL, amount)
