@@ -126,7 +126,6 @@ class SettingsScreen(a: MainActivity) : Screen(a) {
         body.addView(ui.sectionTitle("App"))
         body.addView(card(
             ui.listRow("About", "Version ${version(a)}", R.drawable.ic_chat, p.accent, chevron = true) { a.push(AboutScreen(a)) },
-            ui.listRow("Report an issue", "Opens a draft in your mail app. Nothing is sent without you.", R.drawable.ic_send, Look.color(Topic.Kind.CHAT), chevron = true) { a.push(ReportIssueScreen(a)) },
             ui.listRow("Replay splash", "Preview the opening animation", R.drawable.ic_bolt, Look.color(Topic.Kind.BILL), chevron = true) { a.replaySplash() },
             ui.listRow("Setup and permissions", "Default SMS app, contacts and notifications", R.drawable.ic_settings, Look.color(Topic.Kind.PHONE), chevron = true) { a.push(SetupScreen(a)) }
         ))
@@ -150,7 +149,6 @@ class SettingsScreen(a: MainActivity) : Screen(a) {
     }
 
     companion object {
-        const val FEEDBACK_EMAIL = "support@acmpro.in"
         fun version(a: MainActivity): String = try { a.packageManager.getPackageInfo(a.packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
     }
 }

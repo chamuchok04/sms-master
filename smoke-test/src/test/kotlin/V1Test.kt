@@ -167,18 +167,19 @@ class V1Test {
                 println("CHECK reminders list and complete: ok")
             }
             a.showTab(3); idle(); snap(root, "settings-$mode")
+            assertFalse("no email address in Settings", texts(root).any { it.contains("@") })
             a.push(`in`.acmpro.smsmaster.screens.AppearanceScreen(a)); idle(); snap(root, "appearance-$mode"); a.pop(); idle()
             if (mode == "light") {
                 a.push(`in`.acmpro.smsmaster.screens.OtpPrivacyScreen(a)); idle(); snap(root, "otp-privacy"); a.pop(); idle()
                 a.push(`in`.acmpro.smsmaster.screens.FilterScreen(a)); idle(); snap(root, "filter"); a.pop(); idle()
                 a.push(`in`.acmpro.smsmaster.screens.ResultsScreen(a, MsgFilter(tag = "DEBIT"), "HDFC debits")); idle(); snap(root, "results"); a.pop(); idle()
-                a.push(`in`.acmpro.smsmaster.screens.ReportIssueScreen(a)); idle(); snap(root, "report-issue"); a.pop(); idle()
             }
             a.push(`in`.acmpro.smsmaster.screens.AboutScreen(a)); idle(); snap(root, "about-$mode")
             if (mode == "light") {
                 val at = texts(root)
                 for (s in listOf("SMS Master", "Version 1.0.0", "An ACMPro Product", "Designed and developed by ACMPro Labs, India", "Free. Offline. Private.")) assertTrue("about: $s", at.contains(s))
-                println("CHECK about copy: ok")
+                assertFalse("no email address in About", at.any { it.contains("@") })
+                println("CHECK about copy, no email address: ok")
             }
             a.pop(); idle()
         }

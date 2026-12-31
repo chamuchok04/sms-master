@@ -1,5 +1,9 @@
 # SMS Master change log
 
+## 1.0.0 (build 2) — 31 Dec 2026
+
+- **No email address in the app** (Arvindh: "this is a free app after all"). Removed Contact us, Report an issue and the mail draft, and the contact line in the privacy text. Feedback is Rate and review on Google Play, the spec's main feedback channel. Changes spec 9's support model.
+
 ## 1.0.0 (build 1) — 31 Dec 2026
 
 Rebuilt against *SMS Master Product Design Specification, design baseline v1.0* and its interactive prototype (both in this repo). The v0.8 code base was reused where it fits, as the spec asks (section 10).
@@ -15,7 +19,7 @@ Rebuilt against *SMS Master Product Design Specification, design baseline v1.0* 
 - **Finance:** the former Money tab, renamed.
 - **Appearance (spec 3, 8):** System, Light, Dark, AMOLED; accents Royal Blue, Teal, Lavender, Copper, Rose, Slate; **message density Compact / Comfortable / Spacious** (Arvindh's compact/comfortable request); message text size 12–20 sp (default 14). Flat surfaces #F6F7FA / #12151B / #000.
 - **Splash (spec 8):** official icon 65% → overshoot → 100%, wordmark fade-up, footer "An ACMPro Product" + ACMPro Labs lockup (light/dark). Leaves as soon as the inbox is ready; Settings > Replay splash.
-- **About (spec 9):** spec copy, Labs logo, Rate the app, Contact us (support@acmpro.in), Report an issue (editable mail draft, no SMS/OTP/contacts), privacy policy, licences, what's new.
+- **About (spec 9):** spec copy, Labs logo, Rate the app, privacy policy, licences, what's new.
 - **OTP privacy page:** all OTP settings in one place, plus Prevent screenshots (FLAG_SECURE) and opt-in deletion of old OTP messages (now off by default).
 - **Data:** Rebuild the index; Delete worked-out data.
 - **Removed:** the OTP pop-up overlay and the `SYSTEM_ALERT_WINDOW` permission; the OTP tab (replaced by the inbox card and OTP chip); the cosmic dark background and the old six colour themes.

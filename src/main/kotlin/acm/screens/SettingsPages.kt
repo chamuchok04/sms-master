@@ -2,11 +2,8 @@ package `in`.acmpro.smsmaster.screens
 
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.view.Gravity
 import android.view.View
-import android.widget.CheckBox
-import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -15,7 +12,6 @@ import `in`.acmpro.smsmaster.R
 import `in`.acmpro.smsmaster.Screen
 import `in`.acmpro.smsmaster.core.Tag
 import `in`.acmpro.smsmaster.core.Topic
-import `in`.acmpro.smsmaster.msg.Clip
 import `in`.acmpro.smsmaster.ui.Theme
 
 /** Settings > Appearance: theme, accent, message density and text size (spec 3 and 8). */
@@ -171,12 +167,10 @@ class AboutScreen(a: MainActivity) : Screen(a) {
 
         val rows = ui.card(20, 0)
         fun add(v: View) { if (rows.childCount > 0) rows.addView(ui.divider()); rows.addView(v) }
-        add(ui.listRow("Rate the app", "Opens Google Play", R.drawable.ic_tag, p.accent, chevron = true) {
+        add(ui.listRow("Rate and review", "Ratings and reviews on Google Play are how SMS Master hears from you", R.drawable.ic_tag, p.accent, chevron = true) {
             val i = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${a.packageName}"))
             try { a.startActivity(i) } catch (_: Exception) { a.info("Google Play isn't available", "You can rate SMS Master on Google Play once it's listed.") }
         })
-        add(ui.listRow("Contact us", SettingsScreen.FEEDBACK_EMAIL, R.drawable.ic_send, Look.color(Topic.Kind.CHAT), chevron = true) { ReportIssueScreen.mail(a, "SMS Master feedback (${SettingsScreen.version(a)})", "") })
-        add(ui.listRow("Report an issue", "Best-effort support", R.drawable.ic_shield, Look.color(Topic.Kind.BILL), chevron = true) { a.push(ReportIssueScreen(a)) })
         add(ui.listRow("Privacy policy", "What stays on your phone", R.drawable.ic_lock, Look.color(Topic.Kind.BANK), chevron = true) { a.push(TextPageScreen(a, "Privacy policy", PRIVACY)) })
         add(ui.listRow("Open-source licences", "Third-party notices", R.drawable.ic_folder, Look.color(Topic.Kind.CARD), chevron = true) { a.push(TextPageScreen(a, "Open-source licences", LICENCES)) })
         add(ui.listRow("What's new", "Release notes", R.drawable.ic_bolt, Look.color(Topic.Kind.TRAVEL), chevron = true) { a.push(TextPageScreen(a, "What's new", WHATS_NEW)) })
@@ -192,11 +186,9 @@ What it reads: your SMS and MMS, because it is your default SMS app, and your co
 
 What it works out: categories, tags, OTPs, amounts, bills and reminders are worked out on the phone with fixed rules. No AI service and no cloud is used.
 
-What leaves the phone: nothing, unless you choose to. SMS Master has no internet permission and no advertising, analytics or tracking code. Messages you send go through your mobile carrier as normal SMS. A backup or CSV export goes only to the place you pick. Feedback opens your own mail app with a draft you can edit; it never includes your messages, OTPs, account details or contacts.
+What leaves the phone: nothing, unless you choose to. SMS Master has no internet permission and no advertising, analytics or tracking code. Messages you send go through your mobile carrier as normal SMS. A backup or CSV export goes only to the place you pick.
 
 Your controls: Settings > Data lets you back up, restore, rebuild the index or delete the data worked out from your messages. Uninstalling the app removes everything it stored. Your messages themselves stay in the phone's SMS store.
-
-Contact: ${SettingsScreen.FEEDBACK_EMAIL}
 """.trim()
 
         val LICENCES = """
@@ -231,59 +223,5 @@ class TextPageScreen(a: MainActivity, private val title: String, private val tex
         b.addView(ui.card(20, 18).apply { addView(ui.text(text, 14, 400).apply { setTextIsSelectable(true) }) })
         b.addView(ui.space(20))
         return root
-    }
-}
-
-/** Report an issue: an editable draft in the user's own mail app. Never includes SMS, OTPs, accounts or contacts. */
-class ReportIssueScreen(a: MainActivity) : Screen(a) {
-    override val usesKeyboard = true
-    private var kind = "Incorrect classification"
-
-    override fun build(): View {
-        val (root, b) = a.page(a.header("Report an issue", true))
-        b.addView(ui.text("Feedback is welcome. Support is best-effort, and a reply isn't always possible. Please don't include real OTPs, account numbers or message text.", 13, 500, p.muted).apply { setPadding(ui.dp(4), 0, ui.dp(4), ui.dp(4)) })
-        b.addView(ui.sectionTitle("What went wrong"))
-        val kinds = listOf("Incorrect classification", "OTP detection", "Sending or receiving", "Crash", "Performance", "Other")
-        val kindRow = ui.listRow(kind, "Tap to change", 0, 0, chevron = true)
-        kindRow.setOnClickListener {
-            a.choose("What went wrong", kinds) { i -> kind = kinds[i]; ((kindRow.getChildAt(0) as LinearLayout).getChildAt(0) as android.widget.TextView).text = kind }
-        }
-        kindRow.background = ui.ripple(ui.rounded(p.surface, 16), 16); kindRow.isClickable = true
-        b.addView(kindRow)
-        b.addView(ui.sectionTitle("Describe it"))
-        val desc = EditText(a).apply {
-            hint = "What happened, and what you expected"
-            setTextColor(p.text); setHintTextColor(p.muted); textSize = 15f
-            background = ui.rounded(p.surface, 16, p.line, 1); setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12))
-            minLines = 4; gravity = Gravity.TOP
-        }
-        b.addView(desc)
-        val diag = CheckBox(a).apply {
-            text = "Include app version, phone model and Android version"; isChecked = true
-            setTextColor(p.text); buttonTintList = android.content.res.ColorStateList.valueOf(p.accent)
-        }
-        b.addView(diag)
-        b.addView(ui.primaryButton("Prepare email") {
-            val text = desc.text.toString().trim()
-            if (text.isEmpty()) { a.toast("Add a short description first"); return@primaryButton }
-            val info = if (diag.isChecked) "\n\n---\nSMS Master ${SettingsScreen.version(a)}\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\nPhone: ${Build.MANUFACTURER} ${Build.MODEL}" else ""
-            mail(a, "SMS Master issue: $kind", "Category: $kind\n\n$text$info")
-        })
-        b.addView(ui.text("Your mail app opens with the draft. You can edit it, and nothing is sent until you send it.", 12, 500, p.muted).apply { setPadding(ui.dp(4), 0, ui.dp(4), ui.dp(20)) })
-        return root
-    }
-
-    companion object {
-        fun mail(a: MainActivity, subject: String, body: String) {
-            val i = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))
-                .putExtra(Intent.EXTRA_EMAIL, arrayOf(SettingsScreen.FEEDBACK_EMAIL))
-                .putExtra(Intent.EXTRA_SUBJECT, subject)
-                .putExtra(Intent.EXTRA_TEXT, body)
-            try { a.startActivity(i) }
-            catch (_: Exception) {
-                Clip.copyPlain(a, SettingsScreen.FEEDBACK_EMAIL)
-                a.info("No mail app found", "Email ${SettingsScreen.FEEDBACK_EMAIL}. The address is copied.")
-            }
-        }
     }
 }
