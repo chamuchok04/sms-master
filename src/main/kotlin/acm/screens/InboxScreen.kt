@@ -24,6 +24,8 @@ import `in`.acmpro.smsmaster.core.Sender
 import `in`.acmpro.smsmaster.core.Sorter
 import `in`.acmpro.smsmaster.core.SpamCheck
 import `in`.acmpro.smsmaster.core.Topic
+import `in`.acmpro.smsmaster.core.Semantic
+import `in`.acmpro.smsmaster.core.Tag
 import `in`.acmpro.smsmaster.data.Bg
 import `in`.acmpro.smsmaster.data.Changes
 import `in`.acmpro.smsmaster.data.Contacts
@@ -40,7 +42,8 @@ class ConvRow(
     val person: Boolean, val tag: String?, val kind: Topic.Kind,
     val spam: Boolean = false, val spamHint: String? = null,
     val otp: Boolean = false, val money: Set<MoneyEvent.Kind> = emptySet(),
-    val threads: List<ConvRow> = emptyList(), val count: Int = conv.count
+    val threads: List<ConvRow> = emptyList(), val count: Int = conv.count,
+    val archived: Boolean = false, val plans: Set<String> = emptySet(), val sem: Semantic.Result? = null
 ) {
     val key: String get() = conv.senderKey
     val isBank: Boolean get() = bucket != Bucket.DEALS && (kind == Topic.Kind.BANK || kind == Topic.Kind.CARD ||
@@ -48,6 +51,8 @@ class ConvRow(
         money.contains(MoneyEvent.Kind.CARD_DUE) || money.contains(MoneyEvent.Kind.CARD_PAID))
     val isBill: Boolean get() = kind == Topic.Kind.BILL || money.contains(MoneyEvent.Kind.BILL_DUE)
     val isOtp: Boolean get() = otp || kind == Topic.Kind.CODE
+    val isTravel: Boolean get() = kind == Topic.Kind.TRAVEL || plans.contains("travel") || plans.contains("booking")
+    val isDelivery: Boolean get() = kind == Topic.Kind.PARCEL || plans.contains("parcel")
 }
 
 object Inbox {
@@ -58,6 +63,7 @@ object Inbox {
         val unread = store.unreadCounts()
         val otpKeys = db.otpSenderKeys()
         val moneyKinds = db.moneySenderKinds()
+        val planKinds = db.planThreadKinds()
         val out = ArrayList<ConvRow>()
         for (c in store.conversations()) {
             val key = c.senderKey
@@ -78,8 +84,10 @@ object Inbox {
             val bankish = kind == Topic.Kind.BANK || kind == Topic.Kind.CARD || kind == Topic.Kind.BILL || mk.isNotEmpty()
             val hint = if (c.isGroup || s?.spam == true || s?.spamOk == true || s?.pinned == true) null
                        else SpamCheck.reason(c.address, c.snippet, isContact, bankish, otp)
+            val sem = if (bucket == Bucket.PEOPLE && person) null else (Semantic.of(c.address, c.snippet, c.date)
+                ?: if (bucket == Bucket.DEALS) Semantic.Result(Tag.OFFER, null) else null)
             out.add(ConvRow(c, name, bucket, s?.pinned == true, unread[c.threadId] ?: 0, person, tag, kind,
-                s?.spam == true, hint, otp, mk))
+                s?.spam == true, hint, otp, mk, archived = s?.archived == true, plans = planKinds[c.threadId] ?: emptySet(), sem = sem))
         }
         return out
     }
@@ -96,8 +104,9 @@ object Inbox {
             var unread = 0; var count = 0
             for (r in sorted) { unread += r.unread; count += r.conv.count }
             val money = HashSet<MoneyEvent.Kind>(); for (r in sorted) money.addAll(r.money)
+            val plans = HashSet<String>(); for (r in sorted) plans.addAll(r.plans)
             out.add(ConvRow(top.conv, top.name, top.bucket, top.pinned, unread, top.person, top.tag, top.kind,
-                top.spam, top.spamHint, sorted.any { it.otp }, money, sorted, count))
+                top.spam, top.spamHint, sorted.any { it.otp }, money, sorted, count, top.archived, plans, top.sem))
         }
         return out
     }
@@ -106,8 +115,12 @@ object Inbox {
     fun actions(a: MainActivity, r: ConvRow, after: () -> Unit) {
         val key = r.key
         val items = ArrayList<Pair<String, () -> Unit>>()
-        items.add((if (r.pinned) "Unpin sender" else "Pin sender to top") to { Bg.run { Db.get(a).setPinned(key, !r.pinned); Changes.fire() } })
-        items.add("Move to…" to { moveTo(a, key, r.name) })
+        items.add((if (r.pinned) "Unstar" else "Star") to { Bg.run { Db.get(a).setPinned(key, !r.pinned); Changes.fire() } })
+        items.add((if (r.archived) "Unarchive" else "Archive") to {
+            Bg.run { Db.get(a).setArchived(key, !r.archived); Changes.fire() }
+            a.toast(if (r.archived) "${r.name} is back in the inbox" else "${r.name} archived. Find it under Archived.")
+        })
+        items.add("Correct category…" to { moveTo(a, key, r.name) })
         val ids = if (r.threads.isEmpty()) listOf(r.conv.threadId) else r.threads.map { it.conv.threadId }
         items.add((if (r.unread > 0) "Mark as read" else "Mark as unread") to {
             Bg.run {
@@ -139,7 +152,7 @@ object Inbox {
 
     fun moveTo(a: MainActivity, key: String, name: String) {
         val opts = listOf(Bucket.PEOPLE, Bucket.UPDATES, Bucket.DEALS)
-        a.choose("Move $name to", opts.map { Look.bucketLabel(it) } + "Let SMS Master decide") { i ->
+        a.choose("Category for $name", opts.map { Look.bucketLabel(it) } + "Let SMS Master decide") { i ->
             Bg.run { Db.get(a).setUser(key, opts.getOrNull(i)); Changes.fire() }
             a.toast(if (i < opts.size) "Messages from $name now go to ${Look.bucketLabel(opts[i])}" else "Sorting for $name is automatic again")
         }
@@ -155,6 +168,7 @@ object Inbox {
 class InboxScreen(a: MainActivity) : Screen(a) {
     private sealed class Item {
         class Label(val text: String) : Item()
+        class Link(val text: String, val go: () -> Unit) : Item()
         class Row(val r: ConvRow) : Item()
         class Pin(val m: Db.PinnedMsg) : Item()
     }
@@ -166,23 +180,37 @@ class InboxScreen(a: MainActivity) : Screen(a) {
     private lateinit var list: ListView
     private lateinit var empty: TextView
     private lateinit var chips: LinearLayout
+    private lateinit var chipScroll: HorizontalScrollView
     private lateinit var banner: LinearLayout
-    private lateinit var liveRow: LinearLayout
+    private lateinit var listHead: TextView
+    private val otp = OtpCard(a)
     private val adapter = Adapter()
     private var loading = false
-    private var liveShown = false
-    private val liveTask = Runnable { refreshLive() }
-    private var codes: List<Db.CodeRow> = emptyList()
 
     private val large get() = a.prefs.largeMode
-    private val compact get() = !large && a.prefs.density == "compact"
 
     override fun build(): View {
         val root = FrameLayout(a)
         val col = ui.col()
-        col.addView(a.header("Inbox", false,
-            ui.iconButton(R.drawable.ic_move, "Sort and group") { sortMenu() },
-            ui.iconButton(R.drawable.ic_settings, "Settings") { a.push(SettingsScreen(a)) }))
+        val dark = p.dark
+        col.addView(a.header("Messages", false,
+            ui.iconButton(R.drawable.ic_search, "Search messages") { a.push(SearchScreen(a)) },
+            ui.iconButton(R.drawable.ic_tag, "Filter messages") { a.push(FilterScreen(a)) },
+            ui.iconButton(if (dark) R.drawable.ic_bolt else R.drawable.ic_moon, if (dark) "Switch to light" else "Switch to dark") {
+                a.prefs.theme = if (dark) "light" else "dark"; a.applyLookChange()
+            }))
+
+        // Fixed above the list: role banner, the active OTP, the category chips. The list owns scrolling.
+        val top = ui.col(10, 16, 2)
+        banner = ui.card(18, 14, p.warnSoft).apply { visibility = View.GONE }
+        top.addView(banner)
+        top.addView(otp.view)
+        chips = ui.row(8, 0, 0)
+        chipScroll = HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(chips) }
+        top.addView(chipScroll)
+        listHead = ui.text("", 12, 600, p.muted).apply { setPadding(ui.dp(4), ui.dp(2), 0, ui.dp(2)) }
+        top.addView(listHead)
+        col.addView(top)
 
         list = ListView(a).apply {
             divider = null; dividerHeight = 0
@@ -191,7 +219,6 @@ class InboxScreen(a: MainActivity) : Screen(a) {
             setPadding(0, 0, 0, ui.dp(96))
             adapter = this@InboxScreen.adapter
         }
-        list.addHeaderView(headerBlock(), null, false)
         col.addView(list, ui.lp(ui.match(), 0, 1f))
         root.addView(col)
 
@@ -208,69 +235,85 @@ class InboxScreen(a: MainActivity) : Screen(a) {
         }
         val fs = if (large) 72 else 60
         root.addView(fab, FrameLayout.LayoutParams(ui.dp(fs), ui.dp(fs), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, ui.dp(20), ui.dp(20)) })
+        paintChips()
         return root
     }
 
-    private fun headerBlock(): View {
-        val c = ui.col(10, 16, 4)
-        // Search box (opens full search).
-        val search = ui.row(10, 14, 0).apply {
-            minimumHeight = ui.dp(if (large) 56 else 46)
-            background = ui.ripple(ui.rounded(p.surface, 99, p.line, 1), 99)
-            isClickable = true; contentDescription = "Search sender, amount or word"
-            addView(ui.icon(R.drawable.ic_search, p.muted, 20))
-            addView(ui.text("Search sender, amount or word", 14, 500, p.muted, 1))
-            setOnClickListener { a.push(SearchScreen(a)) }
+    private val allFilters = listOf("all" to "All", "personal" to "Personal", "transactions" to "Transactions", "bills" to "Bills",
+        "travel" to "Travel", "deliveries" to "Deliveries", "otp" to "OTP", "offers" to "Offers", "spam" to "Spam",
+        "starred" to "Starred", "archived" to "Archived")
+    private val filters get() = if (large) allFilters.filter { it.first in setOf("all", "personal", "transactions", "otp", "starred") } else allFilters
+
+    private fun match(r: ConvRow, k: String): Boolean {
+        if (r.bucket == Bucket.QUIET) return false
+        if (k == "spam") return r.spam
+        if (k == "archived") return r.archived && !r.spam
+        if (r.spam || r.archived) return false
+        return when (k) {
+            "personal" -> r.bucket == Bucket.PEOPLE
+            "transactions" -> r.isBank
+            "bills" -> r.isBill
+            "travel" -> r.isTravel
+            "deliveries" -> r.isDelivery
+            "otp" -> r.isOtp
+            "offers" -> r.bucket == Bucket.DEALS
+            "starred" -> r.pinned
+            else -> true
         }
-        c.addView(search)
-
-        banner = ui.card(18, 14, p.warnSoft).apply { visibility = View.GONE }
-        c.addView(banner)
-
-        liveRow = ui.row(10, 12, 8).apply { visibility = View.GONE }
-        c.addView(liveRow)
-
-        chips = ui.row(8, 0, 0)
-        val hs = HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(chips) }
-        c.addView(hs)
-        paintChips()
-        return c
-    }
-
-    // OTP is left out: codes have their own tab. Personal, Bank and Promotions come first.
-    private val allFilters = listOf("all" to "All", "personal" to "Personal", "bank" to "Bank",
-        "promo" to "Promotions", "bills" to "Bills", "pinned" to "Pinned")
-    private val filters get() = if (large) allFilters.filter { it.first in setOf("all", "personal", "bank", "promo", "pinned") } else allFilters
-
-    private fun visible(): List<ConvRow> = rows.filter { !it.spam && it.bucket != Bucket.QUIET }
-
-    private fun match(r: ConvRow, k: String): Boolean = when (k) {
-        "otp" -> r.isOtp
-        "bank" -> r.isBank
-        "bills" -> r.isBill
-        "promo" -> r.bucket == Bucket.DEALS
-        "personal" -> r.bucket == Bucket.PEOPLE
-        "pinned" -> r.pinned
-        else -> true
     }
 
     private fun paintChips() {
         chips.removeAllViews()
         if (filters.none { it.first == filter }) filter = "all"
-        val v = visible()
         for ((k, label) in filters) {
             val on = k == filter
-            val count = if (k == "all" || k == "pinned") 0 else v.count { it.unread > 0 && match(it, k) }
-            val t = ui.text(if (count > 0) "$label  $count" else label, 13, 700, if (on) p.onInkChip else p.text).apply {
-                background = ui.ripple(ui.rounded(if (on) p.inkChip else p.surface, 99, if (on) 0 else p.line, if (on) 0 else 1), 99)
-                setPadding(ui.dp(16), 0, ui.dp(16), 0)
-                gravity = Gravity.CENTER; minHeight = ui.dp(if (large) 48 else 38)
-                isClickable = true; isSelected = on
-                setOnClickListener { filter = k; a.prefs.inboxFilter = k; paintChips(); apply() }
-            }
-            chips.addView(t)
+            val count = if (k in setOf("all", "starred", "archived", "spam")) 0 else rows.count { it.unread > 0 && match(it, k) }
+            chips.addView(ui.chip(if (count > 0) "$label  $count" else label, on) { filter = k; a.prefs.inboxFilter = k; paintChips(); apply() })
         }
+        // Smart Folders follow the categories; each opens its saved search.
+        for (f in SmartFolders.all(a)) chips.addView(ui.chip("\u25B8 ${f.name}", false) { a.push(ResultsScreen(a, f.filter.copy(), f.name)) })
     }
+
+    private fun apply() {
+        val base = rows.filter { match(it, filter) }
+        val grouped = if (a.prefs.groupBySender) Inbox.group(base) else base
+        val sort = a.prefs.inboxSort
+        val sorted = grouped.sortedWith(Comparator { x, y ->
+            if (x.pinned != y.pinned && filter != "starred") return@Comparator if (x.pinned) -1 else 1
+            when (sort) {
+                "oldest" -> x.conv.date.compareTo(y.conv.date)
+                "sender" -> { val c = x.name.compareTo(y.name, true); if (c != 0) c else y.conv.date.compareTo(x.conv.date) }
+                "unread" -> { val ux = x.unread > 0; val uy = y.unread > 0; if (ux != uy) (if (ux) -1 else 1) else y.conv.date.compareTo(x.conv.date) }
+                else -> y.conv.date.compareTo(x.conv.date)
+            }
+        })
+        val out = ArrayList<Item>()
+        if (filter == "starred" && pinnedMsgs.isNotEmpty()) {
+            out.add(Item.Label("Starred messages"))
+            for (m in pinnedMsgs) out.add(Item.Pin(m))
+            if (sorted.isNotEmpty()) out.add(Item.Label("Starred senders"))
+        }
+        if (filter == "spam") out.add(Item.Link("Blocked senders and words  \u203A") { a.push(QuietScreen(a)) })
+        for (r in sorted) out.add(Item.Row(r))
+        items = out
+        adapter.notifyDataSetChanged()
+        val n = sorted.size
+        listHead.text = if (loading && rows.isEmpty()) "" else "$n ${if (n == 1) "conversation" else "conversations"}  \u00B7  Sort: ${sortLabel()}"
+        listHead.isClickable = true
+        listHead.setOnClickListener { sortMenu() }
+        listHead.contentDescription = "$n conversations. Change sort and grouping."
+        empty.text = when {
+            loading && rows.isEmpty() -> "Loading your messages…"
+            out.any { it is Item.Row || it is Item.Pin } -> ""
+            filter == "starred" -> "Nothing starred yet. Long-press a conversation or a message to star it."
+            filter == "archived" -> "Nothing archived. Long-press a conversation to archive it."
+            filter == "all" -> "No messages yet."
+            else -> "No ${filters.firstOrNull { it.first == filter }?.second ?: ""} messages."
+        }
+        empty.visibility = if (empty.text.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun sortLabel() = when (a.prefs.inboxSort) { "oldest" -> "oldest"; "sender" -> "sender"; "unread" -> "unread first"; else -> "newest" }
 
     private fun sortMenu() {
         val sorts = listOf("newest" to "Newest first", "oldest" to "Oldest first", "sender" to "By sender name", "unread" to "Unread first")
@@ -283,101 +326,37 @@ class InboxScreen(a: MainActivity) : Screen(a) {
         }
     }
 
-    private fun apply() {
-        val base = visible().filter { match(it, filter) }
-        val grouped = if (a.prefs.groupBySender) Inbox.group(base) else base
-        val sort = a.prefs.inboxSort
-        val sorted = grouped.sortedWith(Comparator { x, y ->
-            if (x.pinned != y.pinned) return@Comparator if (x.pinned) -1 else 1
-            when (sort) {
-                "oldest" -> x.conv.date.compareTo(y.conv.date)
-                "sender" -> { val c = x.name.compareTo(y.name, true); if (c != 0) c else y.conv.date.compareTo(x.conv.date) }
-                "unread" -> { val ux = x.unread > 0; val uy = y.unread > 0; if (ux != uy) (if (ux) -1 else 1) else y.conv.date.compareTo(x.conv.date) }
-                else -> y.conv.date.compareTo(x.conv.date)
-            }
-        })
-        val out = ArrayList<Item>()
-        if (filter == "pinned" && pinnedMsgs.isNotEmpty()) {
-            out.add(Item.Label("Pinned messages"))
-            for (m in pinnedMsgs) out.add(Item.Pin(m))
-            if (sorted.isNotEmpty()) out.add(Item.Label("Pinned senders"))
-        }
-        for (r in sorted) out.add(Item.Row(r))
-        items = out
-        adapter.notifyDataSetChanged()
-        empty.text = when {
-            loading && rows.isEmpty() -> "Loading your messages…"
-            items.isNotEmpty() -> ""
-            filter == "pinned" -> "Nothing pinned yet. Long-press a conversation or a message to pin it."
-            filter == "all" -> "No messages yet."
-            else -> "No ${filters.firstOrNull { it.first == filter }?.second ?: ""} messages yet."
-        }
-        empty.visibility = if (empty.text.isEmpty()) View.GONE else View.VISIBLE
-    }
-
     override fun onShow() {
         if (!a.prefs.setupDone) return
         loading = true
         apply()
+        otp.refresh()
         Bg.run {
             val r = try { Inbox.load(a) } catch (e: Exception) { android.util.Log.e("SMSM", "inbox", e); emptyList() }
-            val db = Db.get(a)
-            val c = db.codes(3)
-            val pm = db.pinnedMessages()
+            val pm = Db.get(a).pinnedMessages()
             val needIndex = !a.prefs.indexedOnce
             Bg.ui {
-                rows = r; pinnedMsgs = pm; codes = c; loading = false
-                paintChips(); apply(); paintBanner(); refreshLive()
+                rows = r; pinnedMsgs = pm; loading = false
+                paintChips(); apply(); paintBanner()
                 a.inboxReady()
             }
             if (needIndex) Indexer(a).run { }
         }
     }
 
-    override fun onHide() { Bg.cancel(liveTask) }
+    override fun onHide() { otp.stop() }
+    override fun onBackground() { otp.onBackground() }
 
     private fun paintBanner() {
         banner.removeAllViews()
         if (a.isDefaultSms()) { banner.visibility = View.GONE; return }
         banner.visibility = View.VISIBLE
-        banner.addView(ui.text("SMS Master isn't your SMS app right now", 14, 800, p.warnText))
-        banner.addView(ui.text("New messages go to another app until you switch back.", 13, 500, p.warnText).apply { setPadding(0, ui.dp(4), 0, ui.dp(10)) })
+        banner.addView(ui.text("SMS Master isn't your default SMS app", 14, 700, p.warnText))
+        banner.addView(ui.text("New messages go to another app, and SMS Master can't read or send until you switch back.", 13, 500, p.warnText).apply { setPadding(0, ui.dp(4), 0, ui.dp(10)) })
         banner.addView(ui.softButton("Make it my SMS app") { a.requestDefault { if (it) onShow() } }.apply { layoutParams = ui.lp(ui.wrap()) })
     }
 
-    /** Slim live OTP row: only while an OTP is still valid; masked until tapped; gone when it expires. */
-    private fun refreshLive() {
-        Bg.cancel(liveTask)
-        liveRow.removeAllViews()
-        val now = System.currentTimeMillis()
-        val live = codes.firstOrNull { it.validUntil > now }
-        if (live == null) { liveRow.visibility = View.GONE; liveShown = false; return }
-        liveRow.visibility = View.VISIBLE
-        liveRow.background = ui.rounded(p.live, 14)
-        liveRow.addView(ui.icon(R.drawable.ic_lock, p.accent, 18))
-        val mins = ((live.validUntil - now) / 60_000).coerceAtLeast(1)
-        val info = ui.col(1)
-        info.addView(ui.text("OTP from ${Notifier.display(a, live.address)}", 12, 700, p.muted, 1))
-        val code = ui.text(if (liveShown) CodeDetector.pretty(live.code) else CodeDetector.masked(live.code), 17, 800, p.text, 1).apply {
-            typeface = android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD)
-            letterSpacing = 0.08f
-        }
-        info.addView(code)
-        liveRow.addView(info, ui.lp(0, ui.wrap(), 1f))
-        liveRow.addView(ui.text("$mins min", 12, 600, p.muted))
-        liveRow.addView(ui.softButton("Copy OTP") {
-            Clip.copy(a, live.code); if (android.os.Build.VERSION.SDK_INT < 33) a.toast("OTP copied")
-        })
-        liveRow.isClickable = true
-        liveRow.contentDescription = if (liveShown) "OTP shown. Tap to hide." else "OTP hidden. Tap to show."
-        liveRow.setOnClickListener { liveShown = !liveShown; refreshLive() }
-        // Repaint when the minute ticks over or the OTP runs out.
-        val next = minOf(live.validUntil - now, 30_000L).coerceAtLeast(1_000L)
-        Bg.uiDelayed(next, liveTask)
-    }
-
     private fun open(r: ConvRow) {
-        // A sender with several conversations opens as one organised page in the app, not a pick-list pop-up.
         if (r.threads.size > 1) a.push(SenderScreen(a, r.name, r.threads.map { it.conv.threadId }, r.person, r.kind, r.key))
         else a.push(ThreadScreen(a, r.conv.threadId))
     }
@@ -389,9 +368,15 @@ class InboxScreen(a: MainActivity) : Screen(a) {
         override fun isEnabled(position: Int) = false
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View = when (val it = items[position]) {
-            is Item.Label -> ui.text(it.text.uppercase(), 12, 800, p.muted).apply {
+            is Item.Label -> ui.text(it.text.uppercase(), 12, 700, p.muted).apply {
                 setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(4))
                 layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+            is Item.Link -> ui.text(it.text, 13, 700, p.accent).apply {
+                setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(12))
+                layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                background = ui.ripple(null); isClickable = true
+                val go = it.go; setOnClickListener { go() }
             }
             is Item.Pin -> pinView(it.m)
             is Item.Row -> rowView(it.r)
@@ -403,63 +388,60 @@ class InboxScreen(a: MainActivity) : Screen(a) {
         c.layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         c.background = ui.ripple(null); c.isClickable = true
         val top = ui.row(6)
-        top.addView(ui.icon(R.drawable.ic_pin, p.accent, 14))
+        top.addView(ui.text("\u2605", 14, 700, p.accent))
         top.addView(ui.text(Contacts.nameFor(a, m.address) ?: Sender.displayName(m.address), 14, 700, p.text, 1), ui.lp(0, ui.wrap(), 1f))
         top.addView(ui.text(Fmt.short(a, m.date), 12, 500, p.muted))
         c.addView(top)
-        c.addView(ui.text(m.body, 13, 400, p.muted, 3))
+        c.addView(ui.text(maskOtp(m.body), p.msgSize - 1, 400, p.muted, 3))
         c.setOnClickListener { a.push(ThreadScreen(a, m.threadId)) }
         c.setOnLongClickListener {
-            a.choose(null, listOf("Unpin message")) { Bg.run { Db.get(a).pinMessage(m, false); Changes.fire() } }; true
+            a.choose(null, listOf("Unstar message")) { Bg.run { Db.get(a).pinMessage(m, false); Changes.fire() } }; true
         }
         return c
     }
 
+    /** One conversation row. Compact, Comfortable and Spacious change the spacing, avatar and preview lines. */
     private fun rowView(r: ConvRow): View {
-        val cmp = compact
+        val cmp = p.compact
+        val spa = p.spacious
         val holder = FrameLayout(a)
         holder.layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        // Shown behind the row while swiping.
         val behind = ui.row(8, 20, 0).apply {
             gravity = Gravity.CENTER_VERTICAL or Gravity.END
             setBackgroundColor(p.redSoft)
-            addView(ui.text("Spam", 13, 800, p.red))
+            addView(ui.text("Spam", 13, 700, p.red))
             addView(ui.icon(R.drawable.ic_block, p.red, 18))
             visibility = View.INVISIBLE
         }
         holder.addView(behind, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        val row = ui.row(if (cmp) 10 else 12, 16, if (cmp) 7 else 12, false)
+        val row = ui.row(if (cmp) 10 else 12, 16, p.rowPad, false)
         row.background = ui.ripple(null)
-        val size = if (large) 54 else if (cmp) 36 else 46
+        val size = if (large) 54 else if (cmp) 34 else if (spa) 50 else 44
         val av: View = if (r.person) ui.avatar(ui.initials(r.name), ui.colorFor(r.key), size)
-                       else ui.tile(Look.icon(r.kind), Look.color(r.kind), size, if (cmp) 11 else 14)
+                       else ui.tile(Look.icon(r.kind), Look.color(r.kind), size, if (cmp) 10 else 14)
         row.addView(av)
-        val c = ui.col(if (cmp) 1 else 3)
+        val c = ui.col(if (cmp) 2 else if (spa) 6 else 4)
         val top = ui.row(6)
         val nameText = if (r.threads.size > 1 || (a.prefs.groupBySender && r.count > 1)) "${r.name}  · ${r.count}" else r.name
-        top.addView(ui.text(nameText, if (cmp) 14 else 15, if (r.unread > 0) 800 else 700, p.text, 1), ui.lp(0, ui.wrap(), 1f))
-        if (r.pinned) top.addView(ui.icon(R.drawable.ic_pin, p.muted, 14))
+        top.addView(ui.text(nameText, 15, if (r.unread > 0) 800 else 600, p.text, 1), ui.lp(0, ui.wrap(), 1f))
+        if (r.pinned) top.addView(ui.text("\u2605", 13, 700, p.accent).apply { contentDescription = "Starred" })
         top.addView(ui.text(Fmt.short(a, r.conv.date), 12, if (r.unread > 0) 700 else 500, if (r.unread > 0) p.accent else p.muted))
         c.addView(top)
+        // The latest message's tag and amount: inline on Compact, its own line otherwise.
+        val sem = r.sem
+        if (sem != null && !large) c.addView(ui.tagLine(sem.tag, sem.amount, if (cmp) 12 else 13))
         val bottom = ui.row(8, 0, 0, false)
-        bottom.addView(ui.text(maskOtp(r.conv.snippet).ifBlank { "Picture message" }, if (cmp) 12 else 13, if (r.unread > 0) 600 else 400,
-            if (r.unread > 0) p.text else p.muted, if (cmp || large) 1 else 2).apply {
-                // Room for the last line's descenders (g, y, p), which were cut off at the bottom.
+        bottom.addView(ui.text(maskOtp(r.conv.snippet).ifBlank { "Picture message" }, p.msgSize - 1, if (r.unread > 0) 600 else 400,
+            if (r.unread > 0) p.text else p.muted, if (cmp || large) 1 else if (spa) 3 else 2).apply {
                 includeFontPadding = true; setPadding(0, 0, 0, ui.dp(1))
             }, ui.lp(0, ui.wrap(), 1f))
         if (r.unread > 0) bottom.addView(ui.pill(r.unread.toString(), p.accent, p.onAccent, 11))
         c.addView(bottom)
-        if (!large && !cmp) {
-            if (r.spamHint != null) c.addView(ui.pill("Spam?  ${r.spamHint}", p.redSoft, p.red, 11).apply { layoutParams = ui.lp(ui.wrap()).apply { topMargin = ui.dp(3) } })
-            else if (r.tag != null) c.addView(ui.pill(r.tag, p.greenSoft, p.greenText, 11).apply { layoutParams = ui.lp(ui.wrap()).apply { topMargin = ui.dp(3) } })
-            else if (filter == "all" && r.bucket != Bucket.PEOPLE) c.addView(ui.text(Look.bucketLabel(r.bucket), 11, 700, p.muted).apply { setPadding(0, ui.dp(2), 0, 0) })
-        } else if (!large && r.spamHint != null) {
-            c.addView(ui.text("Spam?", 11, 800, p.red))
-        }
+        if (!large && r.spamHint != null && !cmp) c.addView(ui.pill("Spam?  ${r.spamHint}", p.redSoft, p.red, 11).apply { layoutParams = ui.lp(ui.wrap()) })
         row.addView(c, ui.lp(0, ui.wrap(), 1f))
         if (large) row.addView(ui.iconButton(R.drawable.ic_more, "More for ${r.name}") { Inbox.actions(a, r) {} })
-        row.contentDescription = "${r.name}, ${if (r.unread > 0) "${r.unread} unread, " else ""}${maskOtp(r.conv.snippet)}"
+        row.contentDescription = "${r.name}, ${if (r.unread > 0) "${r.unread} unread, " else ""}${sem?.tag?.label?.plus(", ") ?: ""}${maskOtp(r.conv.snippet)}"
         row.isClickable = true
         row.setOnClickListener { open(r) }
         row.setOnLongClickListener { Inbox.actions(a, r) {}; true }

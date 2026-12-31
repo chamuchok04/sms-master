@@ -16,7 +16,7 @@ class Prefs(ctx: Context) {
         set(v) = sp.edit().putBoolean("auto_copy", v).apply()
     /** days, 0 = never */
     var autoClearDays: Int
-        get() = sp.getInt("auto_clear_days", 3)
+        get() = sp.getInt("auto_clear_days", 0)
         set(v) = sp.edit().putInt("auto_clear_days", v).apply()
     var hidePreviews: Boolean
         get() = sp.getBoolean("hide_previews", false)

@@ -31,11 +31,12 @@ import `in`.acmpro.smsmaster.data.Bg
 import `in`.acmpro.smsmaster.data.Changes
 import `in`.acmpro.smsmaster.data.Prefs
 import `in`.acmpro.smsmaster.data.SmsStore
-import `in`.acmpro.smsmaster.screens.CodesScreen
+import `in`.acmpro.smsmaster.screens.AppearanceScreen
 import `in`.acmpro.smsmaster.screens.ComposeScreen
 import `in`.acmpro.smsmaster.screens.InboxScreen
 import `in`.acmpro.smsmaster.screens.MoneyScreen
-import `in`.acmpro.smsmaster.screens.PlansScreen
+import `in`.acmpro.smsmaster.screens.RemindersScreen
+import `in`.acmpro.smsmaster.screens.SettingsScreen
 import `in`.acmpro.smsmaster.screens.SetupScreen
 import `in`.acmpro.smsmaster.screens.ThreadScreen
 import `in`.acmpro.smsmaster.ui.Palette
@@ -56,6 +57,8 @@ abstract class Screen(val a: MainActivity) {
     open val usesKeyboard: Boolean = false
     fun view(): View = root ?: build().also { root = it }
 }
+
+private var reopen: String? = null
 
 class MainActivity : Activity() {
     lateinit var ui: Ui
@@ -99,6 +102,9 @@ class MainActivity : Activity() {
             splash = Splash(this, ui).also { it.show(window.decorView as ViewGroup) }
         Changes.listen(onChange)
         if (!prefs.setupDone) setRoot(SetupScreen(this)) else showTab(0)
+        // Coming back from an Appearance change (which rebuilds the screen): reopen where the user was.
+        if (prefs.setupDone && savedInstanceState != null && reopen == "appearance") { showTab(3); push(AppearanceScreen(this)) }
+        reopen = null
         handleIntent(intent)
     }
 
@@ -120,7 +126,7 @@ class MainActivity : Activity() {
         val p = ui.p
         window.decorView.background = p.background()
         lightBars(!p.dark)
-        if (prefs.appLock) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (prefs.appLock || prefs.screenProtect) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
 
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = p.background() }
         host = FrameLayout(this)
@@ -171,8 +177,8 @@ class MainActivity : Activity() {
 
     // ---------- bottom tabs ----------
     private val tabDefs = listOf(
-        Triple("Inbox", R.drawable.ic_nav_inbox, 0), Triple("Money", R.drawable.ic_nav_money, 1),
-        Triple("OTP", R.drawable.ic_nav_codes, 2), Triple("Plans", R.drawable.ic_nav_plans, 3)
+        Triple("Inbox", R.drawable.ic_nav_inbox, 0), Triple("Finance", R.drawable.ic_nav_money, 1),
+        Triple("Reminders", R.drawable.ic_bell, 2), Triple("Settings", R.drawable.ic_settings, 3)
     )
     private val navItems = ArrayList<LinearLayout>()
 
@@ -218,8 +224,8 @@ class MainActivity : Activity() {
         val s = tabs[i] ?: when (i) {
             0 -> InboxScreen(this)
             1 -> MoneyScreen(this)
-            2 -> CodesScreen(this)
-            else -> PlansScreen(this)
+            2 -> RemindersScreen(this)
+            else -> SettingsScreen(this)
         }.also { tabs[i] = it }
         display(s)
         paintNav()
@@ -305,7 +311,7 @@ class MainActivity : Activity() {
         if (i == null || !prefs.setupDone) return
         when (i.action) {
             "open.money" -> showTab(1)
-            "open.plans" -> showTab(3)
+            "open.plans", "open.reminders" -> showTab(2)
             "open.thread" -> {
                 val t = i.getLongExtra("thread", -1)
                 if (t > 0) { showTab(0); push(ThreadScreen(this, t)) }
@@ -426,7 +432,11 @@ class MainActivity : Activity() {
         }
     }
 
-    fun applyLookChange() { recreate() }
+    /** Rebuilds the screen with the new look. [reopenWhat] brings the user back to that page afterwards. */
+    fun applyLookChange(reopenWhat: String? = null) { reopen = reopenWhat; recreate() }
+
+    /** Plays the brand animation again (Settings > Replay splash). */
+    fun replaySplash() { Splash(this, ui).also { it.show(window.decorView as ViewGroup); it.ready() } }
 
     // ---------- small helpers ----------
     fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()

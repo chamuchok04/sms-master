@@ -104,7 +104,7 @@ object Look {
     }
 
     fun bucketLabel(b: Bucket): String = when (b) {
-        Bucket.PEOPLE -> "People"; Bucket.UPDATES -> "Updates"; Bucket.DEALS -> "Deals"; Bucket.QUIET -> "Spam"
+        Bucket.PEOPLE -> "Personal"; Bucket.UPDATES -> "Updates"; Bucket.DEALS -> "Offers"; Bucket.QUIET -> "Spam"
     }
 }
 

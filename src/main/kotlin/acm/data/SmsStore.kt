@@ -267,6 +267,57 @@ class SmsStore(private val ctx: Context) {
         return out
     }
 
+    /**
+     * Filtered search (spec 5). [keyword] matches text, sender and amounts written any way; [sender] matches
+     * the number, header or a contact's name; dates are inclusive millis (0 = open). AND across fields.
+     */
+    fun filtered(keyword: String, sender: String, from: Long, to: Long, subId: Int, unreadOnly: Boolean, limit: Int = 3000): List<Msg> {
+        val out = ArrayList<Msg>()
+        if (!canRead()) return out
+        fun esc(x: String) = "%" + x.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        val and = ArrayList<String>(); val args = ArrayList<String>()
+        if (from > 0) { and.add("date >= ?"); args.add(from.toString()) }
+        if (to > 0) { and.add("date <= ?"); args.add(to.toString()) }
+        if (subId >= 0) { and.add("sub_id = ?"); args.add(subId.toString()) }
+        if (unreadOnly) and.add("read = 0")
+        val kw = keyword.trim()
+        if (kw.isNotEmpty()) {
+            val or = ArrayList<String>()
+            fun add(col: String, v: String) { or.add("$col LIKE ? ESCAPE '\\'"); args.add(esc(v)) }
+            add("body", kw); add("address", kw)
+            val digits = kw.replace("₹", "").replace("Rs.", "", true).replace("Rs", "", true).replace("INR", "", true).replace(",", "").replace(" ", "")
+            if (digits.isNotEmpty() && digits.all { it.isDigit() || it == '.' } && digits.any { it.isDigit() }) {
+                val whole = digits.substringBefore('.'); val frac = digits.substringAfter('.', "")
+                if (whole.length >= 2) for (v in linkedSetOf(whole, indian(whole), western(whole))) add("body", if (frac.isNotEmpty()) "$v.$frac" else v)
+            }
+            and.add("(" + or.joinToString(" OR ") + ")")
+        }
+        val sd = sender.trim()
+        if (sd.isNotEmpty()) {
+            val or = ArrayList<String>()
+            fun add(v: String) { or.add("address LIKE ? ESCAPE '\\'"); args.add(esc(v)) }
+            add(sd)
+            val compact = sd.replace(" ", "").uppercase()
+            if (compact.length >= 3 && compact != sd) add(compact)
+            val d = sd.filter { it.isDigit() }
+            if (d.length >= 6) add(d.takeLast(10))
+            for (e in (if (Contacts.can(ctx)) Contacts.search(ctx, sd, 10) else emptyList())) {
+                val n = e.number.filter { it.isDigit() }.takeLast(10)
+                if (n.length >= 6) add(n)
+            }
+            and.add("(" + or.joinToString(" OR ") + ")")
+        }
+        try {
+            cr.query(
+                Telephony.Sms.CONTENT_URI, arrayOf("_id", "address", "body", "date", "type", "read", "sub_id", "thread_id"),
+                if (and.isEmpty()) null else and.joinToString(" AND "), if (args.isEmpty()) null else args.toTypedArray(), "date DESC LIMIT $limit"
+            )?.use { c ->
+                while (c.moveToNext()) out.add(Msg(c.getLong(0), false, c.getLong(7), c.getString(1) ?: "", c.getString(2) ?: "", c.getLong(3), c.getInt(4), c.getInt(5) == 1, c.getInt(6)))
+            }
+        } catch (_: Exception) {}
+        return out
+    }
+
     private fun indian(w: String): String {
         if (w.length <= 3) return w
         val last3 = w.takeLast(3); var rest = w.dropLast(3)

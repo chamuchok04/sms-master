@@ -401,6 +401,24 @@ class Ui(val ctx: Context, val p: Palette) {
         setOnClickListener { onClick() }
     }
 
+    /** A message's semantic tag: symbol and label on a soft tint, so colour is never the only cue. */
+    fun tagPill(t: Tag, size: Number = 11): TextView = text("${t.symbol} ${t.label}", size, 700, p.tag(t)).apply {
+        background = rounded(p.tagSoft(t), 99)
+        setPadding(dp(8), dp(3), dp(8), dp(3))
+        contentDescription = t.label
+    }
+
+    /** Tag plus signed amount, for list rows: "↗ Debit  −₹2,450". */
+    fun tagLine(t: Tag, amount: Long?, size: Number = 13): LinearLayout = row(8).apply {
+        addView(tagPill(t))
+        if (amount != null && amount > 0 && t != Tag.OTP && t != Tag.OFFER) {
+            val shown = t.sign + `in`.acmpro.smsmaster.core.Rupees.show(amount)
+            addView(text(shown, size, 700, p.tag(t)).apply {
+                contentDescription = (when (t) { Tag.CREDIT, Tag.REFUND -> "plus "; Tag.DEBIT -> "minus "; else -> "" }) + `in`.acmpro.smsmaster.core.Rupees.show(amount)
+            })
+        }
+    }
+
     /**
      * The message text with its key parts picked out: amounts, OTPs, dates, card and reference numbers
      * in bold and colour, and words like debited or credited tinted red or green.

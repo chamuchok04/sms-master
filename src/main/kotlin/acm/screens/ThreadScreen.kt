@@ -21,6 +21,8 @@ import `in`.acmpro.smsmaster.R
 import `in`.acmpro.smsmaster.Screen
 import `in`.acmpro.smsmaster.core.Bucket
 import `in`.acmpro.smsmaster.core.CodeDetector
+import `in`.acmpro.smsmaster.core.Semantic
+import `in`.acmpro.smsmaster.core.Tag
 import `in`.acmpro.smsmaster.core.Sender
 import `in`.acmpro.smsmaster.core.SpamCheck
 import `in`.acmpro.smsmaster.data.Bg
@@ -78,7 +80,7 @@ class ThreadScreen(a: MainActivity, val threadId: Long, private val draft: Strin
         sub = ui.text("", 12, 500, p.muted, 1)
         titles.addView(title); titles.addView(sub)
         head.addView(titles, ui.lp(0, ui.wrap(), 1f))
-        pinBtn = ui.iconButton(R.drawable.ic_pin, "Pin") { togglePin() }
+        pinBtn = ui.iconButton(R.drawable.ic_pin, "Star") { togglePin() }
         head.addView(pinBtn)
         head.addView(ui.iconButton(R.drawable.ic_more, "More options") { menu() })
         root.addView(head)
@@ -179,7 +181,7 @@ class ThreadScreen(a: MainActivity, val threadId: Long, private val draft: Strin
         val simLabel = Sims.label(a, subId, sims)
         sub.text = listOfNotNull(if (addresses.size == 1 && name != address && !Sender.isBusiness(address)) address else null, Look.bucketLabel(bucket)).joinToString(" · ")
         (pinBtn.getChildAt(0) as ImageView).setColorFilter(if (pinned) p.accent else p.muted)
-        pinBtn.contentDescription = if (pinned) "Unpin" else "Pin"
+        pinBtn.contentDescription = if (pinned) "Unstar" else "Star"
         val replies = canReplyTo(address, addresses.size > 1) && a.isDefaultSms()
         composer.visibility = if (replies) View.VISIBLE else View.GONE
         noReply.visibility = if (replies) View.GONE else View.VISIBLE
@@ -236,12 +238,13 @@ class ThreadScreen(a: MainActivity, val threadId: Long, private val draft: Strin
         val now = !pinned
         Bg.run { Db.get(a).setPinned(key, now); Changes.fire() }
         pinned = now; render()
-        a.toast(if (now) "Pinned to the top of your inbox" else "Unpinned")
+        a.toast(if (now) "Starred. It stays at the top of your inbox." else "Unstarred")
     }
 
     private fun menu() {
         val opts = ArrayList<Pair<String, () -> Unit>>()
-        opts.add("Move to…" to { Inbox.moveTo(a, key, name) })
+        opts.add("Correct category…" to { Inbox.moveTo(a, key, name) })
+        opts.add("Archive" to { Bg.run { Db.get(a).setArchived(key, true); Changes.fire() }; a.toast("Archived. Find it under Archived in the inbox."); a.pop() })
         if (addresses.size == 1 && !Sender.isBusiness(address)) {
             opts.add("Call" to { a.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", address, null))) })
             opts.add("Copy number" to { Clip.copyPlain(a, address); a.toast("Number copied") })
@@ -265,10 +268,10 @@ class ThreadScreen(a: MainActivity, val threadId: Long, private val draft: Strin
         if (m.body.isNotBlank()) opts.add("Copy text" to { Clip.copyPlain(a, m.body); a.toast("Copied") })
         if (!m.mms && m.body.isNotBlank()) {
             val on = pinnedIds.contains(m.id)
-            opts.add((if (on) "Unpin message" else "Pin message") to {
+            opts.add((if (on) "Unstar message" else "Star message") to {
                 val pm = Db.PinnedMsg(m.id, threadId, m.address.ifBlank { address }, m.body, m.date)
                 Bg.run { Db.get(a).pinMessage(pm, !on); Changes.fire(); val ids = Db.get(a).pinnedMessageIds(); Bg.ui { pinnedIds = ids; render() } }
-                a.toast(if (on) "Message unpinned" else "Pinned. Find it under the Pinned filter in your inbox.")
+                a.toast(if (on) "Message unstarred" else "Starred. Find it under Starred in your inbox.")
             })
         }
         if (m.body.isNotBlank()) opts.add("Forward" to { a.push(ComposeScreen(a, null, m.body)) })
@@ -276,6 +279,10 @@ class ThreadScreen(a: MainActivity, val threadId: Long, private val draft: Strin
         opts.add("Delete message" to { Bg.run { SmsStore(a).deleteMessage(m); Changes.fire(); Bg.ui { load() } } })
         a.choose(null, opts.map { it.first }) { opts[it].second() }
     }
+
+    private val sems = HashMap<Long, Semantic.Result>()
+    private val NOSEM = Semantic.Result(Tag.OFFER, null)
+    private var bodyHolder: LinearLayout? = null
 
     private inner class Adapter : BaseAdapter() {
         override fun getCount() = items.size
@@ -310,10 +317,22 @@ class ThreadScreen(a: MainActivity, val threadId: Long, private val draft: Strin
                 wrap.addView(iv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
             if (m.body.isNotBlank() || m.images.isEmpty()) {
-                val b = ui.text(m.body.ifBlank { "Picture message" }, 15, 400, if (out) p.onAccent else p.text)
+                val b = ui.text(m.body.ifBlank { "Picture message" }, p.msgSize + 1, 400, if (out) p.onAccent else p.text)
                 b.maxWidth = maxW
                 b.setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10))
                 b.background = if (out) ui.corners(if (m.failed) p.red else p.accent, 18, 18, 6, 18) else ui.corners(p.surface, 18, 18, 18, 6)
+                // Transaction, bill, OTP and offer messages get a tag and a tinted card (spec 6); the original text stays below.
+                val sem = if (m.incoming && !m.mms) sems.getOrPut(m.id) { Semantic.of(m.address.ifBlank { address }, m.body, m.date) ?: NOSEM } .takeIf { it !== NOSEM } else null
+                if (sem != null) {
+                    b.background = null
+                    b.setPadding(ui.dp(14), ui.dp(4), ui.dp(14), ui.dp(12))
+                    val card = ui.col(0)
+                    card.background = ui.rounded(p.tagSoft(sem.tag), 18)
+                    card.addView(ui.tagLine(sem.tag, sem.amount, 20).apply { setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(2)) })
+                    if (sem.tag == Tag.BILL) card.addView(ui.text("Shown in Reminders. Not counted as money spent.", 12, 500, p.muted).apply { setPadding(ui.dp(14), ui.dp(4), ui.dp(14), 0) })
+                    if (sem.tag == Tag.FAILED) card.addView(ui.text("Failed: not counted as money spent.", 12, 500, p.muted).apply { setPadding(ui.dp(14), ui.dp(4), ui.dp(14), 0) })
+                    bodyHolder = card
+                }
                 b.autoLinkMask = Linkify.WEB_URLS or Linkify.PHONE_NUMBERS or Linkify.EMAIL_ADDRESSES
                 b.setLinkTextColor(if (out) p.onAccent else p.accent)
                 // Messages you receive get their amounts, OTPs, dates and reference numbers picked out.
@@ -322,7 +341,13 @@ class ThreadScreen(a: MainActivity, val threadId: Long, private val draft: Strin
                 val from = LinkCheck.From(m.address.ifBlank { address }, contact || addresses.size > 1)
                 if (m.incoming) LinkGuard.guard(a, b, m.body, from)
                 b.setOnLongClickListener { messageMenu(m); true }
-                wrap.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                val holder = bodyHolder
+                if (holder != null) {
+                    holder.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                    holder.setOnLongClickListener { messageMenu(m); true }
+                    wrap.addView(holder, LinearLayout.LayoutParams(maxW, ViewGroup.LayoutParams.WRAP_CONTENT))
+                    bodyHolder = null
+                } else wrap.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
                 if (m.incoming) risky.getOrPut(m.id) { LinkGuard.risky(m.body, from) ?: NONE }.takeIf { it !== NONE }?.let { r ->
                     wrap.addView(LinkGuard.strip(a, r), LinearLayout.LayoutParams(maxW, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ui.dp(2) })
                 }
@@ -332,7 +357,7 @@ class ThreadScreen(a: MainActivity, val threadId: Long, private val draft: Strin
                     .apply { minHeight = ui.dp(34) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
             val meta = StringBuilder(Fmt.clock(a, m.date))
-            if (!m.mms && pinnedIds.contains(m.id)) meta.append(" · Pinned")
+            if (!m.mms && pinnedIds.contains(m.id)) meta.append(" · Starred")
             Sims.label(a, m.subId, sims)?.let { meta.append(" · ").append(it) }
             when {
                 m.failed -> meta.append(" · Not sent. Long-press to try again")
