@@ -24,18 +24,53 @@ class Prefs(ctx: Context) {
     var appLock: Boolean
         get() = sp.getBoolean("app_lock", false)
         set(v) = sp.edit().putBoolean("app_lock", v).apply()
-    /** system | light | dark */
+    /** system | light | dark | amoled */
     var theme: String
         get() = sp.getString("theme", "system")!!
         set(v) = sp.edit().putString("theme", v).apply()
-    /** Colour theme: ocean | forest | sunset | royal | slate | contrast */
+    /** Accent: royal | teal | lavender | copper | rose | slate */
     var colorTheme: String
-        get() = sp.getString("color_theme", "ocean")!!
+        get() = sp.getString("color_theme", "royal")!!
         set(v) = sp.edit().putString("color_theme", v).apply()
-    /** compact | comfortable */
+    /** compact | comfortable | spacious */
     var density: String
         get() = sp.getString("density", "comfortable")!!
         set(v) = sp.edit().putString("density", v).apply()
+    /** Message text size in sp, 12 to 20. */
+    var fontSize: Int
+        get() = sp.getInt("font_size", 14)
+        set(v) = sp.edit().putInt("font_size", v.coerceIn(12, 20)).apply()
+
+    // OTP privacy (spec 4 and 8)
+    var otpMask: Boolean
+        get() = sp.getBoolean("otp_mask", true)
+        set(v) = sp.edit().putBoolean("otp_mask", v).apply()
+    var otpCopyMasked: Boolean
+        get() = sp.getBoolean("otp_copy_masked", true)
+        set(v) = sp.edit().putBoolean("otp_copy_masked", v).apply()
+    /** Seconds before a revealed code is masked again; 0 = never. */
+    var otpRemaskSecs: Int
+        get() = sp.getInt("otp_remask", 10)
+        set(v) = sp.edit().putInt("otp_remask", v).apply()
+    var otpMaskOnLeave: Boolean
+        get() = sp.getBoolean("otp_mask_leave", true)
+        set(v) = sp.edit().putBoolean("otp_mask_leave", v).apply()
+    /** Estimated validity in minutes when the SMS doesn't say: 1, 3, 5 or 10. */
+    var otpFallbackMins: Int
+        get() = sp.getInt("otp_fallback", 5)
+        set(v) = sp.edit().putInt("otp_fallback", v).apply()
+    var screenProtect: Boolean
+        get() = sp.getBoolean("screen_protect", false)
+        set(v) = sp.edit().putBoolean("screen_protect", v).apply()
+    /** OTP cards the user dismissed (SMS ids). Only the card goes; the message stays. */
+    var dismissedOtps: Set<String>
+        get() = sp.getStringSet("otp_dismissed", emptySet())!!.toSet()
+        set(v) = sp.edit().putStringSet("otp_dismissed", v).apply()
+
+    /** Smart Folders: saved filter queries as JSON (an array of {name, filter}). */
+    var smartFolders: String
+        get() = sp.getString("smart_folders", "[]")!!
+        set(v) = sp.edit().putString("smart_folders", v).apply()
     /** "Large and simple": bigger text and buttons, fewer items, no hidden gestures, High contrast. */
     var largeMode: Boolean
         get() = sp.getBoolean("large_mode", false)
@@ -158,7 +193,9 @@ class Prefs(ctx: Context) {
     fun export(): Map<String, Any?> = mapOf(
         "code_alert" to codeAlert, "auto_copy" to autoCopy, "auto_clear_days" to autoClearDays,
         "hide_previews" to hidePreviews, "theme" to theme, "backup_schedule" to backupSchedule, "backup_keep" to backupKeep,
-        "color_theme" to colorTheme, "density" to density, "large_mode" to largeMode, "inbox_sort" to inboxSort,
+        "color_theme" to colorTheme, "density" to density, "font_size" to fontSize,
+        "otp_mask" to otpMask, "otp_copy_masked" to otpCopyMasked, "otp_remask" to otpRemaskSecs, "otp_mask_leave" to otpMaskOnLeave,
+        "otp_fallback" to otpFallbackMins, "screen_protect" to screenProtect, "smart_folders" to smartFolders, "large_mode" to largeMode, "inbox_sort" to inboxSort,
         "group_by_sender" to groupBySender, "otp_banner_secs" to otpBannerSecs, "otp_private" to otpPrivate, "reminder_days" to reminderDays,
         "money_show_spending" to moneyShowSpending, "money_show_payees" to moneyShowPayees, "money_show_balances" to moneyShowBalances,
         "money_show_cards" to moneyShowCards, "money_show_bills" to moneyShowBills, "money_show_months" to moneyShowMonths
@@ -169,9 +206,17 @@ class Prefs(ctx: Context) {
         (m["auto_copy"] as? Boolean)?.let { autoCopy = it }
         (m["auto_clear_days"] as? Int)?.let { autoClearDays = it }
         (m["hide_previews"] as? Boolean)?.let { hidePreviews = it }
-        (m["theme"] as? String)?.let { if (it in setOf("system", "light", "dark")) theme = it }
+        (m["theme"] as? String)?.let { if (it in setOf("system", "light", "dark", "amoled")) theme = it }
         (m["color_theme"] as? String)?.let { if (it in THEMES) colorTheme = it }
-        (m["density"] as? String)?.let { if (it in setOf("compact", "comfortable")) density = it }
+        (m["density"] as? String)?.let { if (it in setOf("compact", "comfortable", "spacious")) density = it }
+        (m["font_size"] as? Int)?.let { if (it in 12..20) fontSize = it }
+        (m["otp_mask"] as? Boolean)?.let { otpMask = it }
+        (m["otp_copy_masked"] as? Boolean)?.let { otpCopyMasked = it }
+        (m["otp_remask"] as? Int)?.let { if (it in setOf(0, 5, 10, 30)) otpRemaskSecs = it }
+        (m["otp_mask_leave"] as? Boolean)?.let { otpMaskOnLeave = it }
+        (m["otp_fallback"] as? Int)?.let { if (it in setOf(1, 3, 5, 10)) otpFallbackMins = it }
+        (m["screen_protect"] as? Boolean)?.let { screenProtect = it }
+        (m["smart_folders"] as? String)?.let { if (it.trimStart().startsWith("[")) smartFolders = it }
         (m["large_mode"] as? Boolean)?.let { largeMode = it }
         (m["inbox_sort"] as? String)?.let { if (it in setOf("newest", "oldest", "sender", "unread")) inboxSort = it }
         (m["group_by_sender"] as? Boolean)?.let { groupBySender = it }
@@ -187,6 +232,6 @@ class Prefs(ctx: Context) {
     }
 
     companion object {
-        val THEMES = listOf("ocean", "forest", "sunset", "royal", "slate", "contrast")
+        val THEMES = listOf("royal", "teal", "lavender", "copper", "rose", "slate")
     }
 }

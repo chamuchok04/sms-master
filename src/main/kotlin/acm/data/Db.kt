@@ -13,7 +13,7 @@ import `in`.acmpro.smsmaster.core.PlanEvent
  * this database keeps only what we derive or what the user decides: buckets, pins, blocks, codes,
  * the Quiet box and the backup log.
  */
-class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "smsm.db", null, 4) {
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "smsm.db", null, 5) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE senders (key TEXT PRIMARY KEY, auto_bucket TEXT, user_bucket TEXT, pinned INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL DEFAULT 0, spam INTEGER NOT NULL DEFAULT 0, spam_ok INTEGER NOT NULL DEFAULT 0)")
@@ -41,6 +41,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "smsm.db", nu
         db.execSQL("CREATE TABLE IF NOT EXISTS balances (sms_id INTEGER PRIMARY KEY, bank TEXT NOT NULL, bank_name TEXT, bank_short TEXT, account TEXT, amount INTEGER NOT NULL, date INTEGER NOT NULL, thread_id INTEGER, sender_key TEXT)")
         db.execSQL("CREATE INDEX IF NOT EXISTS balances_date ON balances(date)")
         createV4(db)
+        createV5(db)
     }
 
     /**
@@ -64,27 +65,36 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "smsm.db", nu
         }
         if (oldVersion < 3) createV3(db)
         if (oldVersion < 4) createV4(db)
+        if (oldVersion < 5) createV5(db)
+    }
+
+    /** 1.0: archived senders and the estimated-validity flag on OTPs. */
+    private fun createV5(db: SQLiteDatabase) {
+        fun cols(t: String) = db.rawQuery("PRAGMA table_info($t)", null).use { c -> val l = HashSet<String>(); while (c.moveToNext()) l.add(c.getString(1)); l }
+        if ("archived" !in cols("senders")) db.execSQL("ALTER TABLE senders ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
+        if ("estimated" !in cols("codes")) db.execSQL("ALTER TABLE codes ADD COLUMN estimated INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("CREATE TABLE IF NOT EXISTS reminder_state (item TEXT PRIMARY KEY, state TEXT NOT NULL, at INTEGER NOT NULL)")
     }
 
     // ---- senders ----
-    data class SenderRow(val key: String, val auto: Bucket?, val user: Bucket?, val pinned: Boolean, val blocked: Boolean, val spam: Boolean = false, val spamOk: Boolean = false) {
+    data class SenderRow(val key: String, val auto: Bucket?, val user: Bucket?, val pinned: Boolean, val blocked: Boolean, val spam: Boolean = false, val spamOk: Boolean = false, val archived: Boolean = false) {
         val bucket: Bucket get() = if (blocked) Bucket.QUIET else user ?: auto ?: Bucket.UPDATES
     }
 
     fun allSenders(): HashMap<String, SenderRow> {
         val out = HashMap<String, SenderRow>()
-        readableDatabase.rawQuery("SELECT key, auto_bucket, user_bucket, pinned, blocked, spam, spam_ok FROM senders", null).use { c ->
+        readableDatabase.rawQuery("SELECT key, auto_bucket, user_bucket, pinned, blocked, spam, spam_ok, archived FROM senders", null).use { c ->
             while (c.moveToNext()) {
                 val k = c.getString(0)
-                out[k] = SenderRow(k, Bucket.of(c.getString(1)), Bucket.of(c.getString(2)), c.getInt(3) == 1, c.getInt(4) == 1, c.getInt(5) == 1, c.getInt(6) == 1)
+                out[k] = SenderRow(k, Bucket.of(c.getString(1)), Bucket.of(c.getString(2)), c.getInt(3) == 1, c.getInt(4) == 1, c.getInt(5) == 1, c.getInt(6) == 1, c.getInt(7) == 1)
             }
         }
         return out
     }
 
     fun sender(key: String): SenderRow? =
-        readableDatabase.rawQuery("SELECT key, auto_bucket, user_bucket, pinned, blocked, spam, spam_ok FROM senders WHERE key=?", arrayOf(key)).use { c ->
-            if (c.moveToFirst()) SenderRow(c.getString(0), Bucket.of(c.getString(1)), Bucket.of(c.getString(2)), c.getInt(3) == 1, c.getInt(4) == 1, c.getInt(5) == 1, c.getInt(6) == 1) else null
+        readableDatabase.rawQuery("SELECT key, auto_bucket, user_bucket, pinned, blocked, spam, spam_ok, archived FROM senders WHERE key=?", arrayOf(key)).use { c ->
+            if (c.moveToFirst()) SenderRow(c.getString(0), Bucket.of(c.getString(1)), Bucket.of(c.getString(2)), c.getInt(3) == 1, c.getInt(4) == 1, c.getInt(5) == 1, c.getInt(6) == 1, c.getInt(7) == 1) else null
         }
 
     private fun ensure(db: SQLiteDatabase, key: String) {
@@ -113,6 +123,26 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "smsm.db", nu
         val db = writableDatabase
         ensure(db, key)
         db.execSQL("UPDATE senders SET user_bucket=?, updated=? WHERE key=?", arrayOf<Any?>(b?.key, System.currentTimeMillis(), key))
+    }
+
+    fun setArchived(key: String, on: Boolean) {
+        val db = writableDatabase
+        ensure(db, key)
+        db.execSQL("UPDATE senders SET archived=? WHERE key=?", arrayOf<Any>(if (on) 1 else 0, key))
+    }
+
+    /** Plan kinds per conversation, so the inbox can file a sender under Travel or Deliveries. */
+    fun planThreadKinds(): HashMap<Long, HashSet<String>> = readableDatabase.rawQuery("SELECT DISTINCT thread_id, kind FROM plans", null).use { c ->
+        val m = HashMap<Long, HashSet<String>>(); while (c.moveToNext()) m.getOrPut(c.getLong(0)) { HashSet() }.add(c.getString(1)); m
+    }
+
+    // ---- reminder state (done or dismissed), keyed by a stable item id ----
+    fun reminderStates(): HashMap<String, String> = readableDatabase.rawQuery("SELECT item, state FROM reminder_state", null).use { c ->
+        val m = HashMap<String, String>(); while (c.moveToNext()) m[c.getString(0)] = c.getString(1); m
+    }
+    fun setReminderState(item: String, state: String?) {
+        if (state == null) writableDatabase.delete("reminder_state", "item=?", arrayOf(item))
+        else writableDatabase.execSQL("INSERT OR REPLACE INTO reminder_state(item, state, at) VALUES (?, ?, ?)", arrayOf<Any>(item, state, System.currentTimeMillis()))
     }
 
     fun setPinned(key: String, on: Boolean) {
@@ -280,12 +310,12 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "smsm.db", nu
     }
 
     // ---- codes ----
-    data class CodeRow(val smsId: Long, val address: String, val code: String, val label: String, val date: Long, val validUntil: Long)
+    data class CodeRow(val smsId: Long, val address: String, val code: String, val label: String, val date: Long, val validUntil: Long, val estimated: Boolean = false)
 
     fun putCode(r: CodeRow, senderKey: String) {
         writableDatabase.insertWithOnConflict("codes", null, ContentValues().apply {
             put("sms_id", r.smsId); put("address", r.address); put("sender_key", senderKey); put("code", r.code)
-            put("label", r.label); put("date", r.date); put("valid_until", r.validUntil)
+            put("label", r.label); put("date", r.date); put("valid_until", r.validUntil); put("estimated", if (r.estimated) 1 else 0)
         }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
@@ -296,16 +326,16 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "smsm.db", nu
     }
 
     fun codes(limit: Int = 50): List<CodeRow> = readableDatabase.rawQuery(
-        "SELECT sms_id, address, code, label, date, valid_until FROM codes ORDER BY date DESC LIMIT $limit", null
+        "SELECT sms_id, address, code, label, date, valid_until, estimated FROM codes ORDER BY date DESC LIMIT $limit", null
     ).use { c ->
         val l = ArrayList<CodeRow>()
-        while (c.moveToNext()) l.add(CodeRow(c.getLong(0), c.getString(1) ?: "", c.getString(2), c.getString(3) ?: "", c.getLong(4), c.getLong(5)))
+        while (c.moveToNext()) l.add(CodeRow(c.getLong(0), c.getString(1) ?: "", c.getString(2), c.getString(3) ?: "", c.getLong(4), c.getLong(5), c.getInt(6) == 1))
         l
     }
 
     fun codeFor(smsId: Long): CodeRow? = readableDatabase.rawQuery(
-        "SELECT sms_id, address, code, label, date, valid_until FROM codes WHERE sms_id=?", arrayOf(smsId.toString())
-    ).use { c -> if (c.moveToFirst()) CodeRow(c.getLong(0), c.getString(1) ?: "", c.getString(2), c.getString(3) ?: "", c.getLong(4), c.getLong(5)) else null }
+        "SELECT sms_id, address, code, label, date, valid_until, estimated FROM codes WHERE sms_id=?", arrayOf(smsId.toString())
+    ).use { c -> if (c.moveToFirst()) CodeRow(c.getLong(0), c.getString(1) ?: "", c.getString(2), c.getString(3) ?: "", c.getLong(4), c.getLong(5), c.getInt(6) == 1) else null }
 
     fun codeIdsOlderThan(t: Long): List<Long> = readableDatabase.rawQuery("SELECT sms_id FROM codes WHERE date < ?", arrayOf(t.toString())).use { c ->
         val l = ArrayList<Long>(); while (c.moveToNext()) l.add(c.getLong(0)); l

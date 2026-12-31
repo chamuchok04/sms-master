@@ -36,6 +36,7 @@ class Indexer(private val ctx: Context) {
     fun run(onProgress: (Progress) -> Unit) {
         val store = SmsStore(ctx)
         val db = Db.get(ctx)
+        val fallback = `in`.acmpro.smsmaster.data.Prefs(ctx).otpFallbackMins
         val contacts = Contacts.all(ctx)
         val known = db.allSenders()
         val total = store.totalSms()
@@ -61,7 +62,8 @@ class Indexer(private val ctx: Context) {
                         val date = c.getLong(3)
                         if (date > since) {
                             CodeDetector.detect(body)?.let { f ->
-                                codes.add(Db.CodeRow(c.getLong(0), address, f.code, f.label, date, date + f.validMinutes * 60_000L) to key)
+                                val mins = if (f.stated) f.validMinutes else fallback
+                                codes.add(Db.CodeRow(c.getLong(0), address, f.code, f.label, date, date + mins * 60_000L, !f.stated) to key)
                             }
                         }
                     }

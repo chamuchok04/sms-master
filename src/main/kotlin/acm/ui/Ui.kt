@@ -22,31 +22,37 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import `in`.acmpro.smsmaster.R
+import `in`.acmpro.smsmaster.core.Tag
 import `in`.acmpro.smsmaster.data.Prefs
 
-/** One of the six colour themes. Each has a light and a dark set; [flat] themes get no gradient. */
-enum class Theme(
-    val key: String, val label: String,
-    val accentL: Long, val accent2L: Long, val topL: Long, val bottomL: Long,
-    val accentD: Long, val accent2D: Long, val topD: Long, val bottomD: Long,
-    val flat: Boolean = false
-) {
-    // The default theme takes its blues from the SMS Master icon's gradient (#359FFA -> #1B58D6 -> #173DB1).
-    OCEAN("ocean", "Ocean", 0xFF1B58D6, 0xFF359FFA, 0xFFE8F1FB, 0xFFE6EEFC, 0xFF5AA8FF, 0xFF8CC8FF, 0xFF0B1526, 0xFF0C1532),
-    FOREST("forest", "Forest", 0xFF1F6B45, 0xFFB8901C, 0xFFECF3EC, 0xFFF7F2E2, 0xFF5CC28A, 0xFFE0C068, 0xFF0D1712, 0xFF17150C),
-    SUNSET("sunset", "Sunset", 0xFFD85A12, 0xFF3A3F47, 0xFFFFF0E5, 0xFFF2F0EE, 0xFFFF9A55, 0xFFB0B6BF, 0xFF1B140F, 0xFF141516),
-    ROYAL("royal", "Royal", 0xFF4338CA, 0xFF8B78E6, 0xFFEDECFB, 0xFFF4EEFC, 0xFF8E87F5, 0xFFC4B5FD, 0xFF100F22, 0xFF17122A),
-    SLATE("slate", "Slate", 0xFF46607E, 0xFF1F9E7B, 0xFFEDF0F5, 0xFFE8F5F0, 0xFF8FA6C4, 0xFF5EDDB5, 0xFF11151B, 0xFF0E1A16),
-    CONTRAST("contrast", "High contrast", 0xFF000000, 0xFFFFE600, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFE600, 0xFFFFE600, 0xFF000000, 0xFF000000, flat = true);
+/**
+ * Interface accent colours (spec 3). The official icon and logos never change colour; only the app's
+ * own accents do. [CONTRAST] is used only by Large and simple and is not offered as an accent.
+ */
+enum class Theme(val key: String, val label: String, val accentL: Long, val accentD: Long, val flat: Boolean = false) {
+    ROYAL("royal", "Royal Blue", 0xFF4169D8, 0xFFA0B4EB),
+    TEAL("teal", "Teal", 0xFF168A80, 0xFF8AC4BF),
+    LAVENDER("lavender", "Lavender", 0xFF8358C5, 0xFFC1ABE2),
+    COPPER("copper", "Copper", 0xFFD07839, 0xFFE7BB9C),
+    ROSE("rose", "Rose", 0xFFC34D76, 0xFFE1A6BA),
+    SLATE("slate", "Slate", 0xFF66727F, 0xFFB2B8BF),
+    CONTRAST("contrast", "High contrast", 0xFF000000, 0xFFFFE600, flat = true);
 
-    companion object { fun of(k: String?) = values().firstOrNull { it.key == k } ?: OCEAN }
+    companion object {
+        val ACCENTS = listOf(ROYAL, TEAL, LAVENDER, COPPER, ROSE, SLATE)
+        fun of(k: String?) = values().firstOrNull { it.key == k } ?: ROYAL
+    }
 }
 
-/** Colour tokens for the chosen theme, light or dark. */
-class Palette(val dark: Boolean, val theme: Theme = Theme.OCEAN, val large: Boolean = false, val compact: Boolean = false) {
+/**
+ * Colour tokens. Mode is light, dark or AMOLED (black); the accent is one of [Theme.ACCENTS].
+ * Surfaces are flat with subtle tonal separation, as the spec asks.
+ */
+class Palette(val dark: Boolean, val theme: Theme = Theme.ROYAL, val large: Boolean = false, val compact: Boolean = false,
+              val amoled: Boolean = false, val spacious: Boolean = false, val msgSize: Int = 14) {
     private val hc = theme == Theme.CONTRAST
     val accent: Int = (if (dark) theme.accentD else theme.accentL).toInt()
-    val accent2: Int = (if (dark) theme.accent2D else theme.accent2L).toInt()
+    val accent2: Int = accent
     /** Text and icons drawn on top of [accent]. */
     val onAccent: Int = when {
         hc && dark -> 0xFF000000.toInt()
@@ -54,55 +60,66 @@ class Palette(val dark: Boolean, val theme: Theme = Theme.OCEAN, val large: Bool
         dark -> 0xFF0B0D14.toInt()
         else -> 0xFFFFFFFF.toInt()
     }
-    val bg: Int = if (hc) (if (dark) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()) else (if (dark) theme.topD else theme.topL).toInt()
-    private val bgBottom: Int = (if (dark) theme.bottomD else theme.bottomL).toInt()
-    val surface = if (hc) bg else if (dark) 0xFF1A1D29.toInt() else 0xFFFFFFFF.toInt()
-    val surface2 = if (hc) (if (dark) 0xFF1E1E1E.toInt() else 0xFFF0F0F0.toInt()) else if (dark) 0xFF242838.toInt() else 0xFFF1F2F6.toInt()
-    val text = if (dark) (if (hc) 0xFFFFFFFF.toInt() else 0xFFECEEF5.toInt()) else (if (hc) 0xFF000000.toInt() else 0xFF151826.toInt())
-    val muted = if (hc) (if (dark) 0xFFE0E0E0.toInt() else 0xFF222222.toInt()) else if (dark) 0xFFA3A8BA.toInt() else 0xFF5E6475.toInt()
-    val line = if (hc) text else if (dark) 0xFF2C3142.toInt() else 0xFFE4E6EE.toInt()
-    val divider = if (hc) (if (dark) 0xFF666666.toInt() else 0xFF888888.toInt()) else if (dark) 0xFF262A3A.toInt() else 0xFFEEF0F4.toInt()
+    val bg: Int = when {
+        hc -> if (dark) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+        amoled -> 0xFF000000.toInt()
+        dark -> 0xFF12151B.toInt()
+        else -> 0xFFF6F7FA.toInt()
+    }
+    val surface = when { hc -> bg; amoled -> 0xFF13161A.toInt(); dark -> 0xFF1C222B.toInt(); else -> 0xFFFFFFFF.toInt() }
+    val surface2 = when {
+        hc -> if (dark) 0xFF1E1E1E.toInt() else 0xFFF0F0F0.toInt()
+        amoled -> 0xFF1A1D22.toInt(); dark -> 0xFF232A35.toInt(); else -> 0xFFEDF1F8.toInt()
+    }
+    val text = if (dark) (if (hc) 0xFFFFFFFF.toInt() else 0xFFF1F4FA.toInt()) else (if (hc) 0xFF000000.toInt() else 0xFF182334.toInt())
+    val muted = if (hc) (if (dark) 0xFFE0E0E0.toInt() else 0xFF222222.toInt()) else if (dark) 0xFFA9B4C4.toInt() else 0xFF627086.toInt()
+    val line = when { hc -> text; amoled -> 0xFF272A30.toInt(); dark -> 0xFF303743.toInt(); else -> 0xFFE1E6EF.toInt() }
+    val divider = if (hc) (if (dark) 0xFF666666.toInt() else 0xFF888888.toInt()) else if (dark) 0xFF262C36.toInt() else 0xFFEEF1F5.toInt()
     val off = if (dark) 0xFF4A4F63.toInt() else 0xFFCDD1DC.toInt()
-    val accentSoft = if (hc) (if (dark) 0xFF3A3400.toInt() else 0xFFFFE600.toInt()) else (accent and 0x00FFFFFF) or (if (dark) 0x40000000 else 0x1F000000)
-    /** The live OTP row: a slightly different shade from the cards around it. */
-    val live = if (hc) (if (dark) 0xFF3A3400.toInt() else 0xFFFFF59A.toInt()) else (accent2 and 0x00FFFFFF) or (if (dark) 0x33000000 else 0x24000000)
-    val green = 0xFF0E9F77.toInt()
-    val greenText = if (dark) 0xFF5EE0B5.toInt() else 0xFF0B7A5C.toInt()
-    val greenSoft = if (dark) 0xFF123B30.toInt() else 0xFFE3F6EF.toInt()
+    val accentSoft = if (hc) (if (dark) 0xFF3A3400.toInt() else 0xFFFFE600.toInt()) else mixA(accent, surface, if (dark) 0.22f else 0.13f)
+    /** The active OTP card: the accent at 13% over the surface, as in the prototype. */
+    val live = if (hc) (if (dark) 0xFF3A3400.toInt() else 0xFFFFF59A.toInt()) else mixA(accent, surface, if (dark) 0.18f else 0.13f)
+
+    fun tag(t: Tag): Int = (if (dark) t.dark else t.light).toInt()
+    fun tagSoft(t: Tag): Int = mixA((if (dark) t.light else t.light).toInt(), surface, if (dark) 0.24f else 0.09f)
+
+    val green = tag(Tag.CREDIT)
+    val greenText = tag(Tag.CREDIT)
+    val greenSoft = tagSoft(Tag.CREDIT)
     val amber = 0xFFF2B01E.toInt()
-    val amberSoft = if (dark) 0xFF3A2F10.toInt() else 0xFFFFF3D1.toInt()
-    val amberText = if (dark) 0xFFFFD57A.toInt() else 0xFF6B4A00.toInt()
-    val warnSoft = if (dark) 0xFF3A2C12.toInt() else 0xFFFFF6E5.toInt()
-    val warnText = if (dark) 0xFFFFD57A.toInt() else 0xFF6B4A00.toInt()
-    val red = if (dark) 0xFFFF8A8A.toInt() else 0xFFC0362C.toInt()
-    val redSoft = if (dark) 0xFF3A1616.toInt() else 0xFFFDE8E6.toInt()
-    val inkChip = if (hc) accent else if (dark) 0xFFECEEF5.toInt() else 0xFF151826.toInt()
-    val onInkChip = if (hc) onAccent else if (dark) 0xFF151826.toInt() else 0xFFFFFFFF.toInt()
+    val amberSoft = tagSoft(Tag.BILL)
+    val amberText = tag(Tag.BILL)
+    val warnSoft = tagSoft(Tag.BILL)
+    val warnText = tag(Tag.BILL)
+    val red = tag(Tag.DEBIT)
+    val redSoft = tagSoft(Tag.DEBIT)
+    val inkChip = if (hc) accent else accent
+    val onInkChip = onAccent
     val bubbleIn = surface
     val ripple = if (dark) 0x33FFFFFF else 0x1F151826
     /** Text size factor: Large and simple makes everything about a quarter bigger. */
     val scale: Float = if (large) 1.25f else 1f
-    /** High contrast and Large and simple stay flat; every other theme gets a soft gradient. */
-    val flat: Boolean = theme.flat || large
+    /** Surfaces are always flat now. */
+    val flat: Boolean = true
+    /** Vertical padding for message rows: compact, comfortable or spacious. */
+    val rowPad: Int = when { compact -> 7; spacious -> 16; else -> 11 }
 
-    /** Screen background: a subtle top-to-bottom gradient in the theme's two tints. */
-    fun background(): Drawable = if (flat) ColorDrawable(bg) else {
-        val g = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(bg, mix(bg, bgBottom, 0.5f), bgBottom))
-        if (dark) Cosmic(g, accent, accent2) else g
-    }
+    fun background(): Drawable = ColorDrawable(bg)
 
     companion object {
-        const val INDIGO = 0xFF4F46E5.toInt()
-        val TILE = intArrayOf(0xFF8B5CF6.toInt(), 0xFF0E9F77.toInt(), 0xFF1F84E0.toInt(), 0xFFEA7A1A.toInt(), 0xFFD9467A.toInt(), 0xFF5E6475.toInt())
+        val TILE = intArrayOf(0xFF8358C5.toInt(), 0xFF168A80.toInt(), 0xFF4169D8.toInt(), 0xFFD07839.toInt(), 0xFFC34D76.toInt(), 0xFF66727F.toInt())
 
         fun mix(a: Int, b: Int, t: Float): Int {
             fun ch(sh: Int) = (((a shr sh) and 0xFF) * (1 - t) + ((b shr sh) and 0xFF) * t).toInt() and 0xFF
             return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
         }
+        /** [a] laid over [base] at opacity [t]. */
+        fun mixA(a: Int, base: Int, t: Float): Int = mix(base, a, t)
 
+        /** system | light | dark | amoled */
         fun isDark(ctx: Context): Boolean = when (Prefs(ctx).theme) {
             "light" -> false
-            "dark" -> true
+            "dark", "amoled" -> true
             else -> (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         }
 
@@ -110,7 +127,8 @@ class Palette(val dark: Boolean, val theme: Theme = Theme.OCEAN, val large: Bool
             val pr = Prefs(ctx)
             val large = pr.largeMode
             val theme = if (large) Theme.CONTRAST else Theme.of(pr.colorTheme)
-            return Palette(isDark(ctx), theme, large, !large && pr.density == "compact")
+            return Palette(isDark(ctx), theme, large, !large && pr.density == "compact",
+                pr.theme == "amoled", !large && pr.density == "spacious", pr.fontSize.coerceIn(12, 20))
         }
 
         /** Accent for notifications, which sit on the system's own background. */
@@ -120,7 +138,6 @@ class Palette(val dark: Boolean, val theme: Theme = Theme.OCEAN, val large: Bool
         }
     }
 }
-
 /** Small view-building kit. Everything is code: no layouts, no AndroidX. */
 class Ui(val ctx: Context, val p: Palette) {
     fun dp(v: Number): Int = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), ctx.resources.displayMetrics).toInt()
@@ -412,63 +429,4 @@ class Ui(val ctx: Context, val p: Palette) {
         }
         return s
     }
-}
-
-
-/**
- * Dark theme background: the theme's gradient with a faint nebula in its two accents and a scatter
- * of tiny, dim stars. Kept very low in contrast so text on top stays easy to read. Drawn once per
- * size, with fixed positions, so it never moves or flickers.
- */
-class Cosmic(private val base: Drawable, private val a1: Int, private val a2: Int) : Drawable() {
-    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    private val density = android.content.res.Resources.getSystem().displayMetrics.density
-    private var stars = FloatArray(0)     // x, y, radius, alpha per star
-
-    override fun onBoundsChange(b: android.graphics.Rect) {
-        base.bounds = b
-        val rnd = java.util.Random(20261223L)
-        val areaDp = (b.width() / density) * (b.height() / density)
-        val n = (areaDp / 3400f).toInt().coerceIn(25, 120)
-        stars = FloatArray(n * 4)
-        for (i in 0 until n) {
-            stars[i * 4] = b.left + rnd.nextFloat() * b.width()
-            stars[i * 4 + 1] = b.top + rnd.nextFloat() * b.height()
-            val big = rnd.nextFloat() < 0.12f
-            stars[i * 4 + 2] = density * (if (big) 1.1f + rnd.nextFloat() * 0.5f else 0.5f + rnd.nextFloat() * 0.5f)
-            stars[i * 4 + 3] = if (big) 50f + rnd.nextFloat() * 35f else 18f + rnd.nextFloat() * 30f
-        }
-    }
-
-    private fun glow(c: android.graphics.Canvas, cx: Float, cy: Float, r: Float, color: Int, alpha: Int) {
-        if (r <= 0f) return
-        val inner = (color and 0x00FFFFFF) or (alpha shl 24)
-        paint.shader = android.graphics.RadialGradient(cx, cy, r, intArrayOf(inner, inner and 0x00FFFFFF), null, android.graphics.Shader.TileMode.CLAMP)
-        c.drawCircle(cx, cy, r, paint)
-        paint.shader = null
-    }
-
-    override fun draw(c: android.graphics.Canvas) {
-        base.draw(c)
-        val b = bounds
-        if (b.isEmpty) return
-        val w = b.width().toFloat(); val h = b.height().toFloat(); val big = Math.max(w, h)
-        // faint nebula
-        glow(c, b.left + w * 0.82f, b.top + h * 0.18f, big * 0.45f, a1, 0x1C)
-        glow(c, b.left + w * 0.12f, b.top + h * 0.72f, big * 0.42f, a2, 0x16)
-        glow(c, b.left + w * 0.55f, b.top + h * 0.48f, big * 0.25f, Palette.mix(a1, a2, 0.5f), 0x0C)
-        // stars, slightly tinted toward the accent
-        val tint = Palette.mix(0xFFFFFFFF.toInt(), a1, 0.15f)
-        paint.color = tint
-        var i = 0
-        while (i < stars.size) {
-            paint.alpha = stars[i + 3].toInt()
-            c.drawCircle(stars[i], stars[i + 1], stars[i + 2], paint)
-            i += 4
-        }
-    }
-
-    override fun setAlpha(alpha: Int) {}
-    override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
-    @Deprecated("Framework API") override fun getOpacity(): Int = android.graphics.PixelFormat.OPAQUE
 }

@@ -106,7 +106,8 @@ object Sorter {
 }
 
 /** An OTP (one-time password) found in a message. */
-data class FoundCode(val code: String, val label: String, val validMinutes: Int)
+/** [stated] is false when the SMS gives no validity and [validMinutes] is only an estimate. */
+data class FoundCode(val code: String, val label: String, val validMinutes: Int, val stated: Boolean = true)
 
 /**
  * Finds one-time codes: a 4-8 character code near a cue word (OTP, code, PIN, password,
@@ -157,12 +158,16 @@ object CodeDetector {
             if (score < bestScore) { bestScore = score; best = compact }
         }
         val code = best ?: return null
-        return FoundCode(code, purpose(body), validity(body))
+        val v = statedValidity(body)
+        return FoundCode(code, purpose(body), v ?: 10, v != null)
     }
 
-    fun validity(body: String): Int {
-        val m = VALID.find(body) ?: return 10
-        val n = m.groupValues[1].toIntOrNull() ?: return 10
+    fun validity(body: String): Int = statedValidity(body) ?: 10
+
+    /** Minutes of validity the SMS states, or null when it states none. */
+    fun statedValidity(body: String): Int? {
+        val m = VALID.find(body) ?: return null
+        val n = m.groupValues[1].toIntOrNull() ?: return null
         val unit = m.groupValues[2].lowercase(Locale.ROOT)
         return when {
             unit.startsWith("h") -> (n * 60).coerceAtMost(24 * 60)

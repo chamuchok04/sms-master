@@ -167,7 +167,8 @@ object Incoming {
         val code = CodeDetector.detect(body)
         if (code != null && id > 0) {
             val now = System.currentTimeMillis()
-            db.putCode(Db.CodeRow(id, address, code.code, code.label, now, now + code.validMinutes * 60_000L), key)
+            val mins = if (code.stated) code.validMinutes else prefs.otpFallbackMins
+            db.putCode(Db.CodeRow(id, address, code.code, code.label, now, now + mins * 60_000L, !code.stated), key)
             if (prefs.autoCopy) Clip.copy(ctx, code.code)
         }
         try {

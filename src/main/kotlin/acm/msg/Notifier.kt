@@ -64,13 +64,8 @@ object Notifier {
     fun incoming(ctx: Context, thread: Long, smsId: Long, address: String, body: String, bucket: Bucket, code: FoundCode?, subId: Int) {
         val prefs = Prefs(ctx)
         if (code != null) {
-            when (prefs.codeAlert) {
-                "popup" -> if (Settings.canDrawOverlays(ctx) && !locked(ctx)) {
-                    Bg2.ui { CodeOverlay.show(ctx, display(ctx, address), code) }
-                    return
-                } else { codeNotification(ctx, thread, address, code); return }
-                "notif" -> { codeNotification(ctx, thread, address, code); return }
-            }
+            // No overlay: the active OTP is pinned inside the inbox. The notification is optional.
+            if (prefs.codeAlert != "off") { codeNotification(ctx, thread, address, code); return }
         }
         if (!allowed(ctx)) return
         val name = display(ctx, address)
@@ -123,7 +118,8 @@ object Notifier {
         val name = display(ctx, address)
         val big = CodeDetector.pretty(code.code)
         val shown = if (prefs.otpPrivate) CodeDetector.masked(code.code) else big
-        val note = "${code.label}. Valid for ${code.validMinutes} min."
+        val mins = if (code.stated) code.validMinutes else prefs.otpFallbackMins
+        val note = if (code.stated) "${code.label}. Valid for $mins min." else "${code.label}. Validity not stated, about $mins min."
         val expanded = android.widget.RemoteViews(ctx.packageName, R.layout.notif_otp_big).apply {
             setTextViewText(R.id.otp_from, "OTP from $name")
             setTextViewText(R.id.otp_code, big)
@@ -138,7 +134,7 @@ object Notifier {
             .setCustomBigContentView(expanded)
             .setAutoCancel(true)
             .setCategory(Notification.CATEGORY_MESSAGE)
-            .setTimeoutAfter(code.validMinutes * 60_000L)
+            .setTimeoutAfter(mins * 60_000L)
             .setContentIntent(openThread(ctx, thread, id))
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(Notification.Builder(ctx, CH_CODES).setSmallIcon(R.drawable.ic_notif).setColor(Palette.notifColor(ctx))
