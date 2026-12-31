@@ -1,0 +1,7 @@
+build/
+.gradle/
+*.keystore
+*.jks
+keys/
+smoke-test/build/
+smoke-test/.gradle/
