@@ -1,6 +1,6 @@
 # SMS Master traceability matrix
 
-Spec: *SMS Master Product Design Specification, design baseline v1.0, 31 Dec 2026*. Build: **1.0.0 build 2**, package in.acmpro.smsmaster, 31 Dec 2026.
+Spec: *SMS Master Product Design Specification, design baseline v1.0, 31 Dec 2026*. Build: **1.0.0 build 3**, package in.acmpro.labs.smsmaster, 31 Dec 2026.
 
 Status: **Built** = in the app; **Partial** = some of it; **Not built**; **Changed** = done differently, with the reason.
 
@@ -189,7 +189,7 @@ Totals: 167 requirements. Built 110, Partial 26, Changed 10, Not built 21.
 | 9.7 | Product icon in launcher, adaptive icon, splash, About, store | Built |  | Play icon 512 px in brand/ |
 | 9.8 | ACMPro Labs logo light and dark | Built | Splash, About |  |
 | 9.9 | Name SMS Master everywhere | Built |  |  |
-| 9.10 | Keep package ID and signing key unless migration is reviewed | Changed |  | New package in.acmpro.smsmaster and new keys on your choice; v0.8 data isn't carried over |
+| 9.10 | Keep package ID and signing key unless migration is reviewed | Changed |  | New package in.acmpro.labs.smsmaster (your Play Console name) and new keys on your choice; v0.8 data isn't carried over |
 
 ## 10 Architecture
 

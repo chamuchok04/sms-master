@@ -117,7 +117,7 @@ class SentReceiver : BroadcastReceiver() {
         Changes.fire()
     }
 
-    companion object { const val ACTION = "in.acmpro.smsmaster.SENT" }
+    companion object { const val ACTION = "in.acmpro.labs.smsmaster.SENT" }
 }
 
 /** Receives new SMS. Only the default SMS app gets SMS_DELIVER, and it must store the message itself. */
@@ -242,9 +242,9 @@ class ActionReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        const val ACTION_COPY = "in.acmpro.smsmaster.COPY"
-        const val ACTION_READ = "in.acmpro.smsmaster.READ"
-        const val ACTION_REPLY = "in.acmpro.smsmaster.REPLY"
+        const val ACTION_COPY = "in.acmpro.labs.smsmaster.COPY"
+        const val ACTION_READ = "in.acmpro.labs.smsmaster.READ"
+        const val ACTION_REPLY = "in.acmpro.labs.smsmaster.REPLY"
     }
 }
 

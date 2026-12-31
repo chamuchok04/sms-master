@@ -9,6 +9,8 @@ ANDROID_JAR=${ANDROID_JAR:-$(sed -n 's/^androidJar=//p' gradle.properties)}
 AAPT_JAR=${AAPT_JAR:-$(sed -n 's/^aaptJar=//p' gradle.properties)}
 KEYSTORE=${KEYSTORE:-/mnt/project-files/sms-master/keys/sms-master-test.keystore}
 OUT=build/apk
+# Play Console package name. Code and R stay in in.acmpro.smsmaster; aapt renames the app id at packaging.
+APP_ID=${APP_ID:-in.acmpro.labs.smsmaster}
 VERSION_NAME=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' app/AndroidManifest.xml)
 rm -rf build/gen build/apk build/dex && mkdir -p build/gen $OUT build/dex
 
@@ -26,7 +28,7 @@ python3 -I tools/check_indy.py build/libs/sms-master.jar
 dalvik-exchange --dex --min-sdk-version=26 --output=build/dex/classes.dex build/libs/sms-master.jar build/stdlib-clean.jar
 
 echo "== package"
-aapt package -f -M app/AndroidManifest.xml -S app/res -I "$AAPT_JAR" --min-sdk-version 26 --target-sdk-version 36 -F build/apk/unsigned.apk
+aapt package -f -M app/AndroidManifest.xml -S app/res -I "$AAPT_JAR" --min-sdk-version 26 --target-sdk-version 36 --rename-manifest-package "$APP_ID" -F build/apk/unsigned.apk
 (cd build/dex && aapt add -f ../apk/unsigned.apk classes.dex >/dev/null)
 zipalign -f -p 4 build/apk/unsigned.apk build/apk/aligned.apk
 

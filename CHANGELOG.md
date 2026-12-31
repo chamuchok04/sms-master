@@ -1,5 +1,11 @@
 # SMS Master change log
 
+## 1.0.0 (build 3) — 31 Dec 2026
+
+- **Package name `in.acmpro.labs.smsmaster`**, the one Arvindh set in Play Console. Builds 1 and 2 were `in.acmpro.smsmaster`, so build 3 installs as a separate app beside them (uninstall builds 1 and 2 to avoid two SMS Masters). The Play bundle will use this name.
+- The code and R stay in the Kotlin package `in.acmpro.smsmaster`; `build.sh` sets the app id at packaging (`APP_ID`, aapt `--rename-manifest-package`). The MMS file provider authority and internal broadcast actions moved to the new prefix so build 3 doesn't clash with builds 1 and 2.
+- versionCode 3.
+
 ## 1.0.0 (build 2) — 31 Dec 2026
 
 - **No email address in the app** (Arvindh: "this is a free app after all"). Removed Contact us, Report an issue and the mail draft, and the contact line in the privacy text. Feedback is Rate and review on Google Play, the spec's main feedback channel. Changes spec 9's support model.

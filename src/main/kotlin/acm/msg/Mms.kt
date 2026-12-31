@@ -269,7 +269,7 @@ class MmsDownloadedReceiver : BroadcastReceiver() {
             } finally { pending.finish() }
         }
     }
-    companion object { const val ACTION = "in.acmpro.smsmaster.MMS_DOWNLOADED" }
+    companion object { const val ACTION = "in.acmpro.labs.smsmaster.MMS_DOWNLOADED" }
 }
 
 object MmsWriter {
@@ -338,7 +338,7 @@ class MmsFileProvider : ContentProvider() {
         return ParcelFileDescriptor.open(f, m)
     }
     companion object {
-        const val AUTH = "in.acmpro.smsmaster.mmsfiles"
+        const val AUTH = "in.acmpro.labs.smsmaster.mmsfiles"
         fun uriFor(name: String): Uri = Uri.parse("content://$AUTH/$name")
     }
 }
